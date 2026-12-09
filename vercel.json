@@ -1,0 +1,7 @@
+{
+  "framework": "vite",
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "https://ua-go-certify-45op.vercel.app/api/:path*" },
+    { "source": "/:path((?!api/).*)", "destination": "/index.html" }
+  ]
+}

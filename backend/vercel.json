@@ -1,0 +1,13 @@
+{
+  "framework": null,
+  "outputDirectory": "public",
+  "routes": [
+    {
+      "src": "^/api/(.*)$",
+      "dest": "/api/index",
+      "transforms": [
+        { "type": "request.path", "op": "set", "args": "/api/$1" }
+      ]
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Modal } from 'react-bootstrap';
 import CountUp from '../components/CountUp';
 import DataTable from '../components/DataTable';
 import LoadingScreen from '../components/LoadingScreen';
@@ -54,6 +55,7 @@ export default function Reports() {
   const [teacher, setTeacher] = useState('');
   const [classId, setClassId] = useState('');
   const [result, setResult] = useState('');
+  const [viewId, setViewId] = useState('');
 
   useEffect(() => {
     document.title = 'GO CERTIFY - Reports';
@@ -122,6 +124,7 @@ export default function Reports() {
   ];
   const mixTotal = Math.max(totals.total, 1);
   const ring = 2 * Math.PI * 28;
+  const viewed = visibleReports.find((item) => item.id === viewId) || null;
 
   return (
     <div className="workspace-page">
@@ -274,18 +277,36 @@ export default function Reports() {
           </section>
           {visibleReports.length === 0 && <p>No classes match these filters. Clear a filter to see the rest of your classes.</p>}
           <div className="report-list">
-            {visibleReports.map((report) => (
-              <section className="workspace-card" key={report.id}>
-                <p className="eyebrow">{report.examType}</p>
-                <h2>{report.year} - {report.section}{report.archived ? ' (archived)' : ''}</h2>
-                <p className="form-hint">Teacher: {report.teacherEmail}</p>
-                <p>{report.enrolled} enrolled students · {report.total} matching exam assignments · {report.passed} passed · {report.failed} failed · {report.unreported} not reported{Number.isInteger(report.totalScore) ? ` · passing score ${report.passingScore} of ${report.totalScore}` : ''}{classFigures(report).average === null ? '' : ` · average ${classFigures(report).average}%`}</p>
-                <DataTable key={`${report.id}-${result}`} label={`${report.year} ${report.section} report`}
-                  columns={studentColumns(report)} rows={report.students} rowKey={(student) => student.email}
-                  emptyMessage={result ? 'No students match the selected result.' : 'No certification codes have been assigned to this class.'} />
-              </section>
-            ))}
+            {visibleReports.map((report) => {
+              const figures = classFigures(report);
+              return (
+                <section className="workspace-card report-class-card" key={report.id}>
+                  <p className="eyebrow">{report.examType}</p>
+                  <h2>{report.year} - {report.section}{report.archived ? ' (archived)' : ''}</h2>
+                  <p className="form-hint">Teacher: {report.teacherEmail || 'Unavailable'}</p>
+                  <p>{report.passed} passed · {report.failed} failed · {report.unreported} not reported</p>
+                  <p className="form-hint">{report.enrolled} enrolled · {report.total} exam {report.total === 1 ? 'code' : 'codes'}{figures.average === null ? '' : ` · average ${figures.average}%`}</p>
+                  <button type="button" className="command-button" onClick={() => setViewId(report.id)}>View class</button>
+                </section>
+              );
+            })}
           </div>
+          <Modal show={!!viewed} onHide={() => setViewId('')} centered scrollable className="management-modal" dialogClassName="report-class-dialog">
+            {viewed && <>
+              <Modal.Header closeButton><Modal.Title>{viewed.year} - {viewed.section}{viewed.archived ? ' (archived)' : ''}</Modal.Title></Modal.Header>
+              <Modal.Body>
+                <p className="eyebrow">{viewed.examType}</p>
+                <p className="form-hint">Teacher: {viewed.teacherEmail || 'Unavailable'}</p>
+                <p>{viewed.enrolled} enrolled students · {viewed.total} matching exam assignments · {viewed.passed} passed · {viewed.failed} failed · {viewed.unreported} not reported{Number.isInteger(viewed.totalScore) ? ` · passing score ${viewed.passingScore} of ${viewed.totalScore}` : ''}{classFigures(viewed).average === null ? '' : ` · average ${classFigures(viewed).average}%`}</p>
+                <DataTable key={`${viewed.id}-${result}`} label={`${viewed.year} ${viewed.section} report`}
+                  columns={studentColumns(viewed)} rows={viewed.students} rowKey={(student) => student.email}
+                  emptyMessage={result ? 'No students match the selected result.' : 'No certification codes have been assigned to this class.'} />
+              </Modal.Body>
+              <Modal.Footer>
+                <button type="button" className="result-button" onClick={() => setViewId('')}>Close</button>
+              </Modal.Footer>
+            </>}
+          </Modal>
         </>
       )}
     </div>

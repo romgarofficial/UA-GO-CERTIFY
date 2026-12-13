@@ -1888,7 +1888,32 @@ button.class-tab {
 
 .report-list {
   display: grid;
-  gap: 22px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.report-class-card {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  margin: 0;
+  padding: 16px;
+}
+
+.report-class-card h2 {
+  margin: 0 0 8px;
+  font-size: 22px;
+}
+
+.report-class-card > .command-button {
+  margin-top: auto;
+  align-self: flex-start;
+}
+
+.report-class-dialog {
+  width: min(1120px, calc(100vw - 2rem));
+  max-width: min(1120px, calc(100vw - 2rem));
 }
 
 .report-table-wrap {

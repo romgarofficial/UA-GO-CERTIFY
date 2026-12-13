@@ -198,7 +198,7 @@ export default function Dashboard() {
                 <p>Your score: <strong>{Number.isInteger(assignment.score) ? `${assignment.score}${Number.isInteger(assignment.totalScore) ? ` / ${assignment.totalScore}` : ''}` : 'Not reported'}</strong></p>
                 <p>Result: <strong>{assignment.result === 'passed' ? 'Passed' : assignment.result === 'failed' ? 'Failed' : 'Not reported'}</strong></p>
                 {assignment.reviewStatus && <p>Review: <strong>{assignment.reviewStatus.replace('_', ' ')}</strong></p>}
-                {assignment.officialResult && <p>Official record: <strong>{assignment.officialResult}</strong>{assignment.officialAttemptDate ? ` · ${assignment.officialAttemptDate.slice(0, 10)}` : ''}</p>}
+                {assignment.officialResult && <p>Official record: <strong>{assignment.officialResult === 'passed' ? 'Passed' : 'Failed'}</strong>{assignment.officialAttemptDate ? ` · ${assignment.officialAttemptDate.slice(0, 10)}` : ''}</p>}
                 {Number.isInteger(assignment.totalScore) && Number.isInteger(assignment.passingScore) ? (
                   <>
                     <p>Passing score: <strong>{assignment.passingScore} out of {assignment.totalScore}</strong></p>

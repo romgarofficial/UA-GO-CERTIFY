@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Modal } from 'react-bootstrap';
+import { Tag } from 'lucide-react';
 import CountUp from '../components/CountUp';
 import DataTable from '../components/DataTable';
+import RowAction, { rowIcon } from '../components/RowAction';
 import LoadingScreen from '../components/LoadingScreen';
 import { api } from '../services/api';
-import { notifyError } from '../services/feedback';
+import { notifyError, notifySuccess } from '../services/feedback';
 import { personName } from '../personName';
 import { buildReportPackage, downloadReportCsv, downloadReportExcel, downloadReportPdf } from '../services/reportExport';
 
@@ -56,6 +58,9 @@ export default function Reports() {
   const [classId, setClassId] = useState('');
   const [result, setResult] = useState('');
   const [viewId, setViewId] = useState('');
+  const [tagTarget, setTagTarget] = useState(null);
+  const [tagging, setTagging] = useState(false);
+  const [scoreInput, setScoreInput] = useState('');
 
   useEffect(() => {
     document.title = 'GO CERTIFY - Reports';
@@ -109,7 +114,12 @@ export default function Reports() {
     { key: 'review', label: 'Review', render: (student) => student.reviewStatus?.replace('_', ' ') || 'Not applicable' },
     { key: 'date', label: 'Exam date', render: (student) => student.attemptDate?.slice(0, 10) || 'Not provided' },
     { key: 'status', label: 'Code status', render: (student) => student.codeStatus },
-    { key: 'official', label: 'Official result', render: (student) => student.officialResult || 'Not recorded' },
+    { key: 'official', label: 'Official result', render: (student) => (student.officialResult === 'passed' ? 'Passed' : student.officialResult === 'failed' ? 'Failed' : 'Not recorded') },
+    { key: 'tag', label: 'Tag', render: (student) => (
+      <RowAction label={report.archived ? 'Archived classes cannot be changed.' : student.codeStatus === 'revoked' ? 'A revoked exam code cannot be changed.' : 'Record a score or tag passed or failed'}
+        disabled={report.archived || student.codeStatus === 'revoked' || !student.id}
+        onClick={() => { setScoreInput(Number.isInteger(student.score) ? String(student.score) : ''); setTagTarget(student); }}><Tag {...rowIcon} /></RowAction>
+    ) },
   ];
   const selectedClass = reports.find((item) => item.id === classId);
   const reportPack = buildReportPackage(visibleReports, {
@@ -125,6 +135,70 @@ export default function Reports() {
   const mixTotal = Math.max(totals.total, 1);
   const ring = 2 * Math.PI * 28;
   const viewed = visibleReports.find((item) => item.id === viewId) || null;
+  const tagResult = async (choice) => {
+    if (!viewed || !tagTarget?.id) return;
+    setTagging(true);
+    try {
+      await api(`/assignments/${tagTarget.id}/official`, { method: 'POST', body: { result: choice } });
+      const email = tagTarget.email;
+      setReports((current) => current.map((report) => {
+        if (report.id !== viewed.id) return report;
+        const students = report.students.map((student) => (
+          student.email === email ? { ...student, officialResult: choice } : student
+        ));
+        return {
+          ...report,
+          students,
+          officialPassed: students.filter((student) => student.officialResult === 'passed').length,
+          officialFailed: students.filter((student) => student.officialResult === 'failed').length,
+        };
+      }));
+      setTagTarget(null);
+      await notifySuccess('Result tagged', `${personName(tagTarget.firstName, tagTarget.lastName)} is tagged ${choice === 'passed' ? 'Passed' : 'Failed'}. The student's own score is unchanged.`);
+    } catch (requestError) {
+      await notifyError(requestError.message || 'Unable to tag this result.');
+    } finally {
+      setTagging(false);
+    }
+  };
+  const saveScore = async (event) => {
+    event.preventDefault();
+    if (!viewed || !tagTarget?.id) return;
+    const score = Number(scoreInput);
+    const total = viewed.totalScore;
+    if (!Number.isInteger(total) || total < 1 || !Number.isInteger(viewed.passingScore)) {
+      await notifyError('Set the class total and passing score before recording a score.');
+      return;
+    }
+    if (scoreInput.trim() === '' || !Number.isInteger(score) || score < 0 || score > total) {
+      await notifyError(`Enter a score from 0 through ${total}.`);
+      return;
+    }
+    setTagging(true);
+    try {
+      const saved = await api(`/assignments/${tagTarget.id}/score`, { method: 'POST', body: { score } });
+      const email = tagTarget.email;
+      setReports((current) => current.map((report) => {
+        if (report.id !== viewed.id) return report;
+        const students = report.students.map((student) => (
+          student.email === email ? { ...student, score: saved.score, result: saved.result, reviewStatus: saved.reviewStatus } : student
+        ));
+        return {
+          ...report,
+          students,
+          passed: students.filter((student) => student.result === 'passed').length,
+          failed: students.filter((student) => student.result === 'failed').length,
+          unreported: students.filter((student) => !student.result).length,
+        };
+      }));
+      setTagTarget(null);
+      await notifySuccess('Score recorded', `${personName(tagTarget.firstName, tagTarget.lastName)} has a score of ${saved.score}. The result is ${saved.result === 'passed' ? 'Passed' : 'Failed'}.`);
+    } catch (requestError) {
+      await notifyError(requestError.message || 'Unable to record this score.');
+    } finally {
+      setTagging(false);
+    }
+  };
 
   return (
     <div className="workspace-page">
@@ -291,7 +365,7 @@ export default function Reports() {
               );
             })}
           </div>
-          <Modal show={!!viewed} onHide={() => setViewId('')} centered scrollable className="management-modal" dialogClassName="report-class-dialog">
+          <Modal show={!!viewed} onHide={() => { setViewId(''); setTagTarget(null); }} centered scrollable className="management-modal" dialogClassName="report-class-dialog">
             {viewed && <>
               <Modal.Header closeButton><Modal.Title>{viewed.year} - {viewed.section}{viewed.archived ? ' (archived)' : ''}</Modal.Title></Modal.Header>
               <Modal.Body>
@@ -303,7 +377,31 @@ export default function Reports() {
                   emptyMessage={result ? 'No students match the selected result.' : 'No certification codes have been assigned to this class.'} />
               </Modal.Body>
               <Modal.Footer>
-                <button type="button" className="result-button" onClick={() => setViewId('')}>Close</button>
+                <button type="button" className="result-button" onClick={() => { setViewId(''); setTagTarget(null); }}>Close</button>
+              </Modal.Footer>
+            </>}
+          </Modal>
+          <Modal show={!!tagTarget} onHide={() => !tagging && setTagTarget(null)} centered className="management-modal">
+            {tagTarget && <>
+              <Modal.Header closeButton><Modal.Title>Record result</Modal.Title></Modal.Header>
+              <Modal.Body>
+                <p>Record a score for {personName(tagTarget.firstName, tagTarget.lastName)}, or tag an official result.</p>
+                <form onSubmit={saveScore}>
+                  <label className="form-label" htmlFor="staff-score">Exam score</label>
+                  <input id="staff-score" className="form-control form-input" type="number" inputMode="numeric" min="0" max={viewed?.totalScore || 100000} step="1"
+                    value={scoreInput} disabled={tagging || !Number.isInteger(viewed?.totalScore)}
+                    onChange={(event) => setScoreInput(event.target.value)} />
+                  <p className="form-hint">{Number.isInteger(viewed?.totalScore) ? `Enter 0 through ${viewed.totalScore}. Passing score is ${viewed.passingScore}. Saving replaces the score and calculates Passed or Failed.` : 'Set the class total and passing score before recording a score.'}</p>
+                  <button className="action-button action-button-inline" type="submit" disabled={tagging || !Number.isInteger(viewed?.totalScore)}>{tagging ? 'Saving...' : 'Save score'}</button>
+                </form>
+                <p className="form-hint">An official tag stays beside the score. It does not change the score or the calculated result.</p>
+              </Modal.Body>
+              <Modal.Footer>
+                <button type="button" className="result-button" disabled={tagging} onClick={() => setTagTarget(null)}>Cancel</button>
+                <div className="result-choice">
+                  <button type="button" className="result-button" aria-pressed={tagTarget.officialResult === 'failed'} disabled={tagging || tagTarget.officialResult === 'failed'} onClick={() => tagResult('failed')}>{tagging ? 'Saving...' : 'Failed'}</button>
+                  <button type="button" className="result-button" aria-pressed={tagTarget.officialResult === 'passed'} disabled={tagging || tagTarget.officialResult === 'passed'} onClick={() => tagResult('passed')}>{tagging ? 'Saving...' : 'Passed'}</button>
+                </div>
               </Modal.Footer>
             </>}
           </Modal>

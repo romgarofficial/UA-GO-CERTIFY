@@ -2146,6 +2146,91 @@ export function createApp() {
     res.json({ reviewStatus: updated.reviewStatus });
   });
 
+  app.post('/api/assignments/:id/official', requireUser, requireRole('teacher', 'admin'), async (req, res) => {
+    if (!isId(req.params.id) || !['passed', 'failed'].includes(req.body?.result)) {
+      throw new HttpError(400, 'Choose passed or failed.');
+    }
+    const assignment = await Assignment.findById(req.params.id);
+    if (!assignment || assignment.codeType !== 'its' || !assignment.classId) {
+      throw new HttpError(404, 'Certification assignment not found.');
+    }
+    if (assignment.codeStatus === 'revoked') throw new HttpError(409, 'This exam code is revoked.');
+    const classroom = await findAccessibleClass(String(assignment.classId), req.user);
+    requireActiveClass(classroom);
+    if (assignment.studentEmail === req.user.email) throw new HttpError(403, 'You cannot tag your own result.');
+    if (assignment.officialResult === req.body.result) {
+      throw new HttpError(409, 'This student is already tagged with that result.');
+    }
+    const updated = await Assignment.findOneAndUpdate(
+      { _id: assignment._id, codeStatus: { $ne: 'revoked' } },
+      {
+        $set: { officialResult: req.body.result },
+        $push: { officialHistory: { result: req.body.result, actor: req.user._id, at: new Date() } },
+      },
+      { returnDocument: 'after' }
+    );
+    if (!updated) throw new HttpError(404, 'Certification assignment not found.');
+    await writeAudit({
+      actor: req.user._id, action: 'tag-result', targetType: 'assignment', targetId: assignment._id,
+      reason: `Tagged ${assignment.studentEmail} as ${req.body.result} in ${classroom.section}.`,
+    });
+    await notifyUserByEmail(assignment.studentEmail, {
+      message: 'An official certification result was recorded on your account. It is kept separate from your self-reported result.',
+      path: `/dashboard?focus=${updated._id}`, kind: 'official', dedupeKey: `official:${updated._id}:${Date.now()}`,
+    });
+    res.json({ officialResult: updated.officialResult });
+  });
+
+  app.post('/api/assignments/:id/score', requireUser, requireRole('teacher', 'admin'), async (req, res) => {
+    if (!isId(req.params.id)) throw new HttpError(400, 'Invalid assignment.');
+    const assignment = await Assignment.findById(req.params.id);
+    if (!assignment || assignment.codeType !== 'its' || !assignment.classId) {
+      throw new HttpError(404, 'Certification assignment not found.');
+    }
+    if (assignment.codeStatus === 'revoked') throw new HttpError(409, 'This exam code is revoked.');
+    const classroom = await findAccessibleClass(String(assignment.classId), req.user);
+    requireActiveClass(classroom);
+    if (assignment.studentEmail === req.user.email) throw new HttpError(403, 'You cannot record your own score.');
+    const rule = presentScores(classroom);
+    if (rule.totalScore === null || rule.passingScore === null) {
+      throw new HttpError(409, 'Set the total score and passing score for this class before recording a score.');
+    }
+    const score = req.body?.score;
+    if (!Number.isInteger(score) || score < 0 || score > rule.totalScore) {
+      throw new HttpError(400, `Enter a score from 0 through ${rule.totalScore}.`);
+    }
+    if (assignment.score === score) throw new HttpError(409, 'This score is already recorded.');
+    const result = score >= rule.passingScore ? 'passed' : 'failed';
+    const updated = await Assignment.findOneAndUpdate(
+      {
+        _id: assignment._id,
+        codeStatus: { $ne: 'revoked' },
+        ...(assignment.resultRevision
+          ? { resultRevision: assignment.resultRevision }
+          : { $or: [{ resultRevision: 0 }, { resultRevision: { $exists: false } }] }),
+      },
+      {
+        $set: { score, result, reviewStatus: 'verified' },
+        $inc: { resultRevision: 1 },
+        $push: { resultHistory: {
+          result, score, status: 'verified', actor: req.user._id, at: new Date(),
+          ...(assignment.attemptDate ? { attemptDate: assignment.attemptDate } : {}),
+        } },
+      },
+      { returnDocument: 'after' }
+    );
+    if (!updated) throw new HttpError(409, 'The result changed. Refresh and try again.');
+    await writeAudit({
+      actor: req.user._id, action: 'record-score', targetType: 'assignment', targetId: assignment._id,
+      reason: `Recorded a score of ${score} for ${assignment.studentEmail} in ${classroom.section}.`,
+    });
+    await notifyUserByEmail(assignment.studentEmail, {
+      message: `Your teacher recorded an exam score of ${score}. Passed or Failed follows the class passing score.`,
+      path: `/dashboard?focus=${updated._id}`, kind: 'review', dedupeKey: `staff-score:${updated._id}:${updated.resultRevision || 0}`,
+    });
+    res.json({ score: updated.score, result: updated.result, reviewStatus: updated.reviewStatus });
+  });
+
   app.get('/api/notifications', requireUser, async (req, res) => {
     if (req.user.role !== 'student') {
       const classes = await Classroom.find(accessibleClassFilter(req.user)).select('_id').lean();
@@ -2255,6 +2340,7 @@ export function createApp() {
       const students = (byClass.get(String(classroom._id)) || []).map((item) => {
         const student = byEmail.get(item.studentEmail);
         return {
+          id: item._id,
           email: item.studentEmail,
           firstName: shownName(student?.encryptedFirstName ? decryptCode(student.encryptedFirstName) : ''),
           lastName: shownName(student?.encryptedLastName ? decryptCode(student.encryptedLastName) : ''),

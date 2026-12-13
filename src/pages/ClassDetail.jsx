@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Modal, OverlayTrigger, Tooltip } from 'react-bootstrap';
-import { ArrowRightLeft, Award, BadgePlus, BookOpen, BookPlus, Check, MessageSquareWarning, Undo2, UserMinus, X } from 'lucide-react';
+import { ArrowRightLeft, Award, BadgePlus, BookOpen, BookPlus, Check, MessageSquareWarning, Tag, Undo2, UserMinus, X } from 'lucide-react';
 import { Link, NavLink, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import DataTable from '../components/DataTable';
 import RowAction, { rowIcon } from '../components/RowAction';
@@ -69,6 +69,8 @@ export default function ClassDetail() {
   const [officialFile, setOfficialFile] = useState(null);
   const [officialPreview, setOfficialPreview] = useState(null);
   const [officialResult, setOfficialResult] = useState(null);
+  const [tagTarget, setTagTarget] = useState(null);
+  const [scoreInput, setScoreInput] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -211,6 +213,35 @@ export default function ClassDetail() {
       setBusy(false);
     }
   };
+
+  const saveScore = async (event) => {
+    event.preventDefault();
+    const score = Number(scoreInput);
+    const total = classroom?.totalScore;
+    if (!tagTarget || !Number.isInteger(total) || total < 1 || !Number.isInteger(classroom?.passingScore)) {
+      await notifyError('Set the class total and passing score before recording a score.');
+      return;
+    }
+    if (scoreInput.trim() === '' || !Number.isInteger(score) || score < 0 || score > total) {
+      await notifyError(`Enter a score from 0 through ${total}.`);
+      return;
+    }
+    const name = personName(tagTarget.firstName, tagTarget.lastName, tagTarget.email);
+    run(async () => {
+      const saved = await api(`/assignments/${tagTarget.assignmentId}/score`, { method: 'POST', body: { score } });
+      setTagTarget(null);
+      await loadClass();
+      return { title: 'Score recorded', text: `${name} has a score of ${saved.score}. The result is ${saved.result === 'passed' ? 'Passed' : 'Failed'}.` };
+    }, (saved) => saved);
+  };
+
+  const tagResult = (choice) => run(async () => {
+    await api(`/assignments/${tagTarget.assignmentId}/official`, { method: 'POST', body: { result: choice } });
+    const name = personName(tagTarget.firstName, tagTarget.lastName, tagTarget.email);
+    setTagTarget(null);
+    await loadClass();
+    return { title: 'Result tagged', text: `${name} is tagged ${choice === 'passed' ? 'Passed' : 'Failed'}. The student's own score is unchanged.` };
+  }, (saved) => saved);
 
   const reviewResult = (student, decision) => run(async () => {
     await api(`/assignments/${student.assignmentId}/review`, { method: 'POST', body: { decision } });
@@ -471,7 +502,7 @@ export default function ClassDetail() {
         <span className={`status-chip ${student.reviewStatus === 'verified' ? 'status-chip-ok' : student.reviewStatus === 'needs_correction' ? 'status-chip-alert' : student.reviewStatus === 'submitted' ? 'status-chip-wait' : ''}`}>
           {student.result ? `${Number.isInteger(student.score) ? `${student.score} · ` : ''}${student.result} / ${student.reviewStatus.replace('_', ' ')}` : 'Not reported'}
         </span>
-        {student.officialResult && <span className="form-hint">Official: {student.officialResult}</span>}
+        {student.officialResult && <span className="form-hint">Official: {student.officialResult === 'passed' ? 'Passed' : 'Failed'}</span>}
         {student.attemptCount > 1 && <span className="form-hint">{student.attemptCount} attempts</span>}
       </span>
     ) },
@@ -497,6 +528,7 @@ export default function ClassDetail() {
         document.getElementById('move-student')?.scrollIntoView({ behavior: motion, block: 'start' });
       }}><ArrowRightLeft {...rowIcon} /></RowAction>
       <RowAction label="Remove student" className="row-action-danger" disabled={busy || archived} onClick={() => { setRemoveError(''); setRemovePassword(''); setRemoveTarget(student); }}><UserMinus {...rowIcon} /></RowAction>
+      {student.certificationAssigned && student.certificationStatus !== 'revoked' && <RowAction label={archived ? 'Archived classes cannot be changed.' : 'Record a score or tag passed or failed'} disabled={busy || archived} onClick={() => { setScoreInput(Number.isInteger(student.score) ? String(student.score) : ''); setTagTarget(student); }}><Tag {...rowIcon} /></RowAction>}
     </div> },
   ];
 
@@ -771,6 +803,30 @@ export default function ClassDetail() {
             <button type="button" className="result-button" disabled={busy || archived ||
               (codeEdit.type === 'practice' ? codeEdit.student.practiceStatus : codeEdit.student.certificationStatus) === 'revoked'}
               onClick={() => updateCode('revoke')}>Revoke code</button>
+          </Modal.Footer>
+        </>}
+      </Modal>
+      <Modal show={!!tagTarget} onHide={() => !busy && setTagTarget(null)} centered className="management-modal">
+        {tagTarget && <>
+          <Modal.Header closeButton><Modal.Title>Record result</Modal.Title></Modal.Header>
+          <Modal.Body>
+            <p>Record a score for {personName(tagTarget.firstName, tagTarget.lastName, tagTarget.email)}, or tag an official result.</p>
+            <form onSubmit={saveScore}>
+              <label className="form-label" htmlFor="staff-score">Exam score</label>
+              <input id="staff-score" className="form-control form-input" type="number" inputMode="numeric" min="0" max={classroom?.totalScore || 100000} step="1"
+                value={scoreInput} disabled={busy || !Number.isInteger(classroom?.totalScore)}
+                onChange={(event) => setScoreInput(event.target.value)} />
+              <p className="form-hint">{Number.isInteger(classroom?.totalScore) ? `Enter 0 through ${classroom.totalScore}. Passing score is ${classroom.passingScore}. Saving replaces the score and calculates Passed or Failed.` : 'Set the class total and passing score before recording a score.'}</p>
+              <button className="action-button action-button-inline" type="submit" disabled={busy || !Number.isInteger(classroom?.totalScore)}>{busy ? 'Saving...' : 'Save score'}</button>
+            </form>
+            <p className="form-hint">An official tag stays beside the score. It does not change the score or the calculated result.</p>
+          </Modal.Body>
+          <Modal.Footer>
+            <button type="button" className="result-button" disabled={busy} onClick={() => setTagTarget(null)}>Cancel</button>
+            <div className="result-choice">
+              <button type="button" className="result-button" aria-pressed={tagTarget.officialResult === 'failed'} disabled={busy || tagTarget.officialResult === 'failed'} onClick={() => tagResult('failed')}>{busy ? 'Saving...' : 'Failed'}</button>
+              <button type="button" className="result-button" aria-pressed={tagTarget.officialResult === 'passed'} disabled={busy || tagTarget.officialResult === 'passed'} onClick={() => tagResult('passed')}>{busy ? 'Saving...' : 'Passed'}</button>
+            </div>
           </Modal.Footer>
         </>}
       </Modal>

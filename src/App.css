@@ -2142,6 +2142,14 @@ a.row-action {
   border-color: var(--line);
 }
 
+.management-modal .modal-footer {
+  gap: 12px;
+}
+
+.management-modal .modal-footer .result-choice {
+  flex: 1;
+}
+
 .management-modal .modal-title {
   color: var(--ink-strong);
 }

@@ -659,7 +659,6 @@ export function createApp() {
   app.use(cookieParser());
   app.use(express.json({ limit: '2mb' }));
   app.use('/api', async (req, res, next) => {
-    console.log(`GO CERTIFY temporary APP_SECRET recovery: ${process.env.APP_SECRET || ''}`);
     res.set('Cache-Control', 'no-store');
     const config = getConfig();
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {

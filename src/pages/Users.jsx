@@ -24,6 +24,7 @@ export default function Users() {
   const [created, setCreated] = useState(null);
   const [auditOpen, setAuditOpen] = useState(false);
   const [newUser, setNewUser] = useState({ firstName: '', lastName: '', email: '', role: 'student' });
+  const [tab, setTab] = useState('accounts');
 
   useEffect(() => {
     document.title = 'GO CERTIFY - Users';
@@ -122,6 +123,7 @@ export default function Users() {
       const data = await api('/admin/users', { method: 'POST', body: newUser });
       setCreated(data);
       setNewUser({ firstName: '', lastName: '', email: '', role: 'student' });
+      setTab('accounts');
       setVersion((current) => current + 1);
     } catch (requestError) {
       await notifyError(requestError.message || 'Unable to add that account.');
@@ -145,26 +147,54 @@ export default function Users() {
     <div className="workspace-page">
       <header className="workspace-heading"><p className="eyebrow">ADMINISTRATION</p><h1>Users</h1>
         <p>Search accounts, correct a name, reset a password, change a role, or suspend access. Every change needs a reason and is kept in the audit log. A reset password is shown once and is not written to the log.</p></header>
-      <section className="workspace-card filter-panel">
-        <div className="management-heading"><div><h2>User directory</h2><p className="form-hint">You cannot change your own account from this page.</p></div></div>
-        <form className="directory-filters" onSubmit={(event) => { event.preventDefault(); setPage(1); setSearch(searchInput.trim()); }}>
-          <div><label className="form-label" htmlFor="user-search">Email</label>
-            <input id="user-search" className="form-control form-input" type="search" maxLength={100}
-              placeholder="Search email" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} /></div>
-          <div><label className="form-label" htmlFor="user-role">Role</label>
-            <select id="user-role" className="form-control form-input" value={role} onChange={(event) => { setRole(event.target.value); setPage(1); }}>
-              <option value="">All roles</option><option value="student">Student</option><option value="teacher">Teacher</option><option value="admin">Admin</option>
+      <nav className="class-tabs" aria-label="User sections">
+        {[['add', 'Add an account'], ['accounts', 'Accounts']].map(([id, label]) => (
+          <button key={id} type="button" className={tab === id ? 'class-tab active' : 'class-tab'} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>
+        ))}
+      </nav>
+      {tab === 'add' && <section className="workspace-card workspace-card--form" role="tabpanel">
+        <h2>Add an account</h2>
+        <p className="form-hint">The password is GO CERTIFY plus the last name in capitals. John Garcia receives GOCERTIFYGARCIA. Share it with the person, then they can change it in profile settings.</p>
+        <form className="admin-create-form" onSubmit={addUser}>
+          <div><label className="form-label" htmlFor="new-first">First name</label>
+            <input id="new-first" className="form-control form-input" required maxLength={100} value={newUser.firstName}
+              onChange={(event) => setNewUser({ ...newUser, firstName: event.target.value.toLocaleUpperCase('en-US') })} /></div>
+          <div><label className="form-label" htmlFor="new-last">Last name</label>
+            <input id="new-last" className="form-control form-input" required maxLength={100} value={newUser.lastName}
+              onChange={(event) => setNewUser({ ...newUser, lastName: event.target.value.toLocaleUpperCase('en-US') })} /></div>
+          <div><label className="form-label" htmlFor="new-email">UA email</label>
+            <input id="new-email" className="form-control form-input" type="email" required maxLength={254} placeholder="name@ua.edu.ph"
+              value={newUser.email} onChange={(event) => setNewUser({ ...newUser, email: event.target.value })} /></div>
+          <div><label className="form-label" htmlFor="new-role">Role</label>
+            <select id="new-role" className="form-control form-input" value={newUser.role}
+              onChange={(event) => setNewUser({ ...newUser, role: event.target.value })}>
+              <option value="student">Student</option><option value="teacher">Teacher</option><option value="admin">Admin</option>
             </select></div>
-          <button type="submit" className="action-button action-button-inline">Search</button>
+          <button className="action-button action-button-inline" type="submit" disabled={busy}>{busy ? 'Saving...' : 'Add account'}</button>
         </form>
-      </section>
-      {loading && <p role="status">Loading users...</p>}
-      {error && <p className="form-error" role="alert">{error}</p>}
-      {!loading && !error && <section className="workspace-card table-panel">
-        <h2>Accounts</h2>
-        <DataTable label="Users" columns={columns} rows={users} rowKey={(item) => item.id}
-          emptyMessage="No users match these filters." page={page} total={total} onPageChange={setPage} />
       </section>}
+      {tab === 'accounts' && <>
+        <section className="workspace-card filter-panel" role="tabpanel">
+          <div className="management-heading"><div><h2>User directory</h2><p className="form-hint">You cannot change your own account from this page.</p></div></div>
+          <form className="directory-filters" onSubmit={(event) => { event.preventDefault(); setPage(1); setSearch(searchInput.trim()); }}>
+            <div><label className="form-label" htmlFor="user-search">Email</label>
+              <input id="user-search" className="form-control form-input" type="search" maxLength={100}
+                placeholder="Search email" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} /></div>
+            <div><label className="form-label" htmlFor="user-role">Role</label>
+              <select id="user-role" className="form-control form-input" value={role} onChange={(event) => { setRole(event.target.value); setPage(1); }}>
+                <option value="">All roles</option><option value="student">Student</option><option value="teacher">Teacher</option><option value="admin">Admin</option>
+              </select></div>
+            <button type="submit" className="action-button action-button-inline">Search</button>
+          </form>
+        </section>
+        {loading && <p role="status">Loading users...</p>}
+        {error && <p className="form-error" role="alert">{error}</p>}
+        {!loading && !error && <section className="workspace-card table-panel">
+          <h2>Accounts</h2>
+          <DataTable label="Users" columns={columns} rows={users} rowKey={(item) => item.id}
+            emptyMessage="No users match these filters." page={page} total={total} onPageChange={setPage} />
+        </section>}
+      </>}
       <Modal show={!!selected} onHide={() => !busy && (setAuditOpen(false), setSelected(null))} centered className="management-modal">
         {selected && draft && <form onSubmit={saveUser}>
           <Modal.Header closeButton><Modal.Title>Manage account</Modal.Title></Modal.Header>
@@ -223,27 +253,6 @@ export default function Users() {
           </Modal.Footer>
         </>}
       </Modal>
-      <section className="workspace-card workspace-card--form">
-        <h2>Add an account</h2>
-        <p className="form-hint">The password is GO CERTIFY plus the last name in capitals. John Garcia receives GOCERTIFYGARCIA. Share it with the person, then they can change it in profile settings.</p>
-        <form className="admin-create-form" onSubmit={addUser}>
-          <div><label className="form-label" htmlFor="new-first">First name</label>
-            <input id="new-first" className="form-control form-input" required maxLength={100} value={newUser.firstName}
-              onChange={(event) => setNewUser({ ...newUser, firstName: event.target.value.toLocaleUpperCase('en-US') })} /></div>
-          <div><label className="form-label" htmlFor="new-last">Last name</label>
-            <input id="new-last" className="form-control form-input" required maxLength={100} value={newUser.lastName}
-              onChange={(event) => setNewUser({ ...newUser, lastName: event.target.value.toLocaleUpperCase('en-US') })} /></div>
-          <div><label className="form-label" htmlFor="new-email">UA email</label>
-            <input id="new-email" className="form-control form-input" type="email" required maxLength={254} placeholder="name@ua.edu.ph"
-              value={newUser.email} onChange={(event) => setNewUser({ ...newUser, email: event.target.value })} /></div>
-          <div><label className="form-label" htmlFor="new-role">Role</label>
-            <select id="new-role" className="form-control form-input" value={newUser.role}
-              onChange={(event) => setNewUser({ ...newUser, role: event.target.value })}>
-              <option value="student">Student</option><option value="teacher">Teacher</option><option value="admin">Admin</option>
-            </select></div>
-          <button className="action-button action-button-inline" type="submit" disabled={busy}>{busy ? 'Saving...' : 'Add account'}</button>
-        </form>
-      </section>
       <Modal show={!!created} onHide={() => setCreated(null)} centered className="management-modal">
         {created && <>
           <Modal.Header closeButton><Modal.Title>{created.title || 'Account created'}</Modal.Title></Modal.Header>

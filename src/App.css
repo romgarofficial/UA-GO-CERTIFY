@@ -1228,6 +1228,11 @@ select:focus-visible {
   color: var(--ink-strong);
 }
 
+button.class-tab {
+  cursor: pointer;
+  font-family: inherit;
+}
+
 .admin-sections {
   display: grid;
   gap: 16px;

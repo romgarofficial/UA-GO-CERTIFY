@@ -25,6 +25,7 @@ export default function Vouchers() {
   const [sets, setSets] = useState([]);
   const [metrics, setMetrics] = useState(null);
   const [loaded, setLoaded] = useState(false);
+  const [tab, setTab] = useState('sets');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [voucherFile, setVoucherFile] = useState(null);
@@ -120,6 +121,7 @@ export default function Vouchers() {
       setVoucherFile(null);
       setVoucherExpires('');
       event.target.reset();
+      setTab('sets');
       await loadSets();
       const skipped = result.rejected?.length ? ` ${result.rejected.length} rows were skipped.` : '';
       await notifySuccess('Voucher set uploaded', result.set
@@ -385,7 +387,7 @@ export default function Vouchers() {
       <header className="workspace-heading">
         <p className="eyebrow">ADMINISTRATION</p>
         <h1>Exam vouchers</h1>
-        <p>Upload one Certiport batch at a time. Each file becomes the next set and keeps that batch’s expiration date. The nearest date is still given out first.</p>
+        <p>Upload a batch, compare it with Certiport, or open a voucher set. The nearest expiration date is still given out first.</p>
       </header>
       {error && <p className="form-error" role="alert">{error}</p>}
       {!loaded && !error && <LoadingScreen label="Loading voucher sets" />}
@@ -399,7 +401,12 @@ export default function Vouchers() {
           <div className="workspace-card"><span>Expired</span><CountUp value={metrics?.expired || 0} /></div>
           <div className="workspace-card"><span>Next expiration</span><strong className="metric-date">{metrics?.soonest ? <>{voucherDate(metrics.soonest, 'short').replace(/, \d{4}$/, '')}<br />{metrics.soonest.slice(0, 4)}</> : 'None'}</strong></div>
         </div>
-        <section className="workspace-card workspace-card--form">
+        <nav className="class-tabs" aria-label="Exam voucher sections">
+          {[['upload', 'Upload a set'], ['compare', 'Compare with Certiport'], ['sets', 'Voucher sets']].map(([id, label]) => (
+            <button key={id} type="button" className={tab === id ? 'class-tab active' : 'class-tab'} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>
+          ))}
+        </nav>
+        {tab === 'upload' && <section className="workspace-card workspace-card--form" role="tabpanel">
           <h2>Upload a set</h2>
           <form className="workspace-form" onSubmit={uploadVouchers}>
             <button type="button" className="command-button" disabled={busy} onClick={downloadTemplate}>Download CSV template</button>
@@ -413,8 +420,8 @@ export default function Vouchers() {
               onChange={(event) => setVoucherExpires(event.target.value)} />
             <button className="command-button" type="submit" disabled={busy || !voucherFile || !voucherExpires}>{busy ? 'Uploading...' : 'Upload set'}</button>
           </form>
-        </section>
-        <section className="workspace-card workspace-card--form">
+        </section>}
+        {tab === 'compare' && <section className="workspace-card workspace-card--form" role="tabpanel">
           <h2>Compare with Certiport</h2>
           <form className="workspace-form" onSubmit={compareVouchers}>
             <p className="form-hint">Upload the Certiport file as it is. A blank Assigned To means that voucher was never used. If GO CERTIFY already gave that code to a student, the student and class are listed here. Select those rows to return the code to the shared pool.</p>
@@ -444,14 +451,14 @@ export default function Vouchers() {
               <button className="command-button" type="submit" disabled={busy || !returnIds.length}>{returning ? 'Returning...' : `Return ${returnIds.length} to the pool`}</button>
             </form>}
           </>}
-        </section>
-        <section className="workspace-card table-panel">
+        </section>}
+        {tab === 'sets' && <section className="workspace-card table-panel" role="tabpanel">
           <h2>Voucher sets</h2>
           <p className="form-hint">Each set keeps one expiration date. Open a set to see its voucher codes.</p>
           {sets.length === 0
             ? <p>No vouchers have been uploaded.</p>
             : <DataTable label="Voucher sets" columns={setColumns} rows={sets} rowKey={(item) => item.id} />}
-        </section>
+        </section>}
       </>}
       <Modal show={!!viewSet} onHide={() => !busy && setViewSet(null)} centered size="lg" className="management-modal">
         {viewSet && <>

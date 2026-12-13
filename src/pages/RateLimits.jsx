@@ -73,35 +73,66 @@ export default function RateLimits() {
       <header className="workspace-heading">
         <p className="eyebrow">ADMINISTRATION</p>
         <h1>Rate limits</h1>
-        <p>Students on the same campus Wi-Fi share this sign-up limit. Password sign-up and Google sign-up both count toward it.</p>
+        <p>Each card is one limit. Sign-up from one network is the only number you can change. The others stay fixed.</p>
       </header>
       {error && <p className="form-error" role="alert">{error}</p>}
       {!loaded && !error && <LoadingScreen label="Loading the sign-up limit" />}
-      {loaded && <>
-        <section className="workspace-card workspace-card--form">
+      {loaded && <div className="limit-grid">
+        <section className="workspace-card workspace-card--form limit-card">
           <h2>Sign-up from one network</h2>
           <form className="workspace-form" onSubmit={save}>
-            <label className="form-label" htmlFor="signup-max">Maximum attempts</label>
-            <input id="signup-max" className="form-control form-input" type="number" inputMode="numeric" required min="1" max="500" step="1"
-              value={max} onChange={(event) => setMax(event.target.value)} />
-            <label className="form-label management-field-label" htmlFor="signup-minutes">Minutes</label>
-            <input id="signup-minutes" className="form-control form-input" type="number" inputMode="numeric" required min="1" max="180" step="1"
-              value={windowMinutes} onChange={(event) => setWindowMinutes(event.target.value)} />
-            <p className="form-hint">The default is 20 attempts every 15 minutes. Each email keeps its own separate limit.</p>
+            <div className="limit-fields">
+              <div>
+                <label className="form-label" htmlFor="signup-max">Maximum</label>
+                <input id="signup-max" className="form-control form-input" type="number" inputMode="numeric" required min="1" max="500" step="1"
+                  value={max} onChange={(event) => setMax(event.target.value)} />
+              </div>
+              <div>
+                <label className="form-label" htmlFor="signup-minutes">Minutes</label>
+                <input id="signup-minutes" className="form-control form-input" type="number" inputMode="numeric" required min="1" max="180" step="1"
+                  value={windowMinutes} onChange={(event) => setWindowMinutes(event.target.value)} />
+              </div>
+            </div>
+            <p className="form-hint">Password and Google sign-up share this. Default 20 every 15 minutes.</p>
             <button className="command-button" type="submit" disabled={busy}>{busy ? 'Saving...' : 'Save'}</button>
           </form>
         </section>
-        <section className="workspace-card workspace-card--form">
+        <section className="workspace-card limit-card">
+          <h2>Each email</h2>
+          <ul className="limit-list">
+            <li><span>Password sign-up</span><strong>8</strong></li>
+            <li><span>Google sign-up</span><strong>10</strong></li>
+            <li><span>Finish Google sign-up</span><strong>8</strong></li>
+          </ul>
+          <p className="form-hint">Fixed. Counted separately from the shared network.</p>
+        </section>
+        <section className="workspace-card limit-card">
+          <h2>Sign-in</h2>
+          <ul className="limit-list">
+            <li><span>One network</span><strong>40</strong></li>
+            <li><span>One email</span><strong>10</strong></li>
+          </ul>
+          <p className="form-hint">Fixed. Every 15 minutes.</p>
+        </section>
+        <section className="workspace-card limit-card">
+          <h2>Your password</h2>
+          <ul className="limit-list">
+            <li><span>Change password</span><strong>10</strong></li>
+            <li><span>Clear sign-up limits</span><strong>8</strong></li>
+          </ul>
+          <p className="form-hint">Fixed. Every 15 minutes.</p>
+        </section>
+        <section className="workspace-card workspace-card--form limit-card">
           <h2>Clear sign-up limits</h2>
-          <p>Use this when a class is blocked and should be able to sign up now. The saved maximum stays the same.</p>
+          <p className="form-hint">Unblocks a class on the same Wi-Fi. The saved maximum stays the same.</p>
           <form className="workspace-form" onSubmit={clearLimits}>
             <label className="form-label" htmlFor="signup-clear-password">Your password</label>
             <input id="signup-clear-password" className="form-control form-input" type="password" required autoComplete="current-password"
               value={password} onChange={(event) => setPassword(event.target.value)} />
-            <button className="command-button" type="submit" disabled={busy}>Clear sign-up limits</button>
+            <button className="command-button" type="submit" disabled={busy}>Clear</button>
           </form>
         </section>
-      </>}
+      </div>}
     </div>
   );
 }

@@ -1767,6 +1767,56 @@ select:focus-visible {
   overflow-wrap: anywhere;
 }
 
+.limit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.limit-card {
+  height: 100%;
+  margin: 0;
+  padding: 16px 16px 8px;
+}
+
+.limit-card h2 {
+  margin: 0 0 12px;
+  font-size: 20px;
+}
+
+.limit-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.limit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.limit-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.limit-list span {
+  color: var(--muted);
+}
+
+.limit-list strong {
+  color: var(--ink-strong);
+  font-variant-numeric: tabular-nums;
+}
+
 .report-stats {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));

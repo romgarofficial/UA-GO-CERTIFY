@@ -909,7 +909,6 @@ export function createApp() {
     if (typeof password !== 'string' || !password || Buffer.byteLength(password) > 128) {
       throw new HttpError(400, 'Enter your password.');
     }
-    await limit('delete-exam', String(req.user._id), 8, 15 * 60 * 1000);
     const matches = req.user.passwordHash
       ? await verifyPassword(password, req.user.passwordHash)
       : await verifyPassword(password, dummyHash);
@@ -1072,7 +1071,6 @@ export function createApp() {
   app.post('/api/admin/users/:id/reset-password', requireUser, requireRole('admin'), async (req, res) => {
     if (!isId(req.params.id)) throw new HttpError(400, 'Choose a valid account.');
     if (String(req.user._id) === req.params.id) throw new HttpError(403, 'Ask another administrator to reset your own password.');
-    await limit('reset-password', String(req.user._id), 8, 15 * 60 * 1000);
     const current = await User.findById(req.params.id);
     if (!current) throw new HttpError(404, 'Account not found.');
     const lastName = current.encryptedLastName ? decryptCode(current.encryptedLastName) : '';
@@ -1232,7 +1230,6 @@ export function createApp() {
     if (typeof password !== 'string' || !password || Buffer.byteLength(password) > 128) {
       throw new HttpError(400, 'Enter your password.');
     }
-    await limit('delete-class', String(req.user._id), 8, 15 * 60 * 1000);
     const matches = req.user.passwordHash
       ? await verifyPassword(password, req.user.passwordHash)
       : await verifyPassword(password, dummyHash);
@@ -1477,7 +1474,6 @@ export function createApp() {
   app.post('/api/classes/:id/vouchers/assign', requireUser, requireRole('teacher', 'admin'), async (req, res) => {
     const classroom = await findAccessibleClass(req.params.id, req.user);
     requireActiveClass(classroom);
-    await limit('assign-vouchers', String(req.user._id), 8, 15 * 60 * 1000);
     if (!await Exam.exists({ slug: classroom.examType })) {
       throw new HttpError(409, 'This class certification is no longer in the catalog.');
     }
@@ -1545,7 +1541,6 @@ export function createApp() {
       emails = [...new Set(req.body.emails.map((email) => normalizeEmail(email)))];
       if (emails.some((email) => !isUaEmail(email))) throw new HttpError(400, 'Enter a valid UA email address.');
     }
-    await limit('revoke-codes', String(req.user._id), 8, 15 * 60 * 1000);
     const matches = req.user.passwordHash
       ? await verifyPassword(password, req.user.passwordHash)
       : await verifyPassword(password, dummyHash);
@@ -1703,7 +1698,6 @@ export function createApp() {
     if (typeof password !== 'string' || !password || Buffer.byteLength(password) > 128) {
       throw new HttpError(400, 'Enter your password.');
     }
-    await limit('remove-student', String(req.user._id), 8, 15 * 60 * 1000);
     const matches = req.user.passwordHash
       ? await verifyPassword(password, req.user.passwordHash)
       : await verifyPassword(password, dummyHash);
@@ -2359,7 +2353,6 @@ export function createApp() {
   });
 
   app.delete('/api/voucher-sets/:id', requireUser, requireRole('admin'), async (req, res) => {
-    await limit('delete-voucher-set', String(req.user._id), 8, 15 * 60 * 1000);
     await confirmActorPassword(req.user, req.body?.password, 'Set a password in profile settings before deleting a voucher set.');
     const byDate = String(req.params.id).startsWith('date:');
     const filter = voucherSetQuery(req.params.id);
@@ -2392,7 +2385,6 @@ export function createApp() {
 
   app.delete('/api/vouchers/:id', requireUser, requireRole('admin'), async (req, res) => {
     if (!isId(req.params.id)) throw new HttpError(400, 'Choose a voucher.');
-    await limit('delete-voucher', String(req.user._id), 8, 15 * 60 * 1000);
     await confirmActorPassword(req.user, req.body?.password, 'Set a password in profile settings before deleting a voucher.');
     const voucher = await Voucher.findById(req.params.id);
     if (!voucher) throw new HttpError(404, 'Voucher not found.');
@@ -2410,7 +2402,6 @@ export function createApp() {
     if (!isId(req.params.id)) throw new HttpError(400, 'Choose a voucher.');
     const email = normalizeEmail(req.body?.email);
     if (!isId(req.body?.classId) || !isUaEmail(email)) throw new HttpError(400, 'Choose a class and a student.');
-    await limit('assign-voucher', String(req.user._id), 80, 15 * 60 * 1000);
     const classroom = await Classroom.findById(req.body.classId);
     if (!classroom) throw new HttpError(404, 'Class not found.');
     if (classroom.archived) throw new HttpError(409, 'Archived classes cannot receive exam vouchers.');
@@ -2544,7 +2535,6 @@ export function createApp() {
 
   app.post('/api/classes/:id/vouchers/release', requireUser, requireRole('teacher', 'admin'), async (req, res) => {
     const classroom = await findAccessibleClass(req.params.id, req.user);
-    await limit('release-vouchers', String(req.user._id), 8, 15 * 60 * 1000);
     const updated = await Voucher.updateMany(
       { classId: classroom._id, status: 'held' },
       { $set: { status: 'available' }, $unset: { classId: 1, assignmentId: 1 } },

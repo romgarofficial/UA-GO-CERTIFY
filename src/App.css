@@ -1769,7 +1769,7 @@ select:focus-visible {
 
 .limit-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
   gap: 16px;
   align-items: stretch;
 }
@@ -1785,10 +1785,28 @@ select:focus-visible {
   font-size: 20px;
 }
 
-.limit-fields {
+.limit-card .form-input {
+  min-height: 40px;
+  padding: 8px 10px;
+}
+
+.limit-rule {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) 72px 72px;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.limit-rule .form-label {
+  margin: 0;
+}
+
+.limit-rule-head {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
 }
 
 .limit-list {

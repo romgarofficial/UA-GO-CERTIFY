@@ -3,20 +3,61 @@ import LoadingScreen from '../components/LoadingScreen';
 import { api } from '../services/api';
 import { notifyError, notifySuccess } from '../services/feedback';
 
+const CARDS = [
+  {
+    title: 'Sign-up from one network',
+    hint: 'Password and Google sign-up share this.',
+    rules: [{ id: 'signup-network', label: 'Shared network' }],
+  },
+  {
+    title: 'Each email',
+    hint: 'Counted separately from the shared network.',
+    rules: [
+      { id: 'register-email', label: 'Password sign-up' },
+      { id: 'sso-email', label: 'Google sign-up' },
+      { id: 'sso-complete', label: 'Finish Google sign-up' },
+    ],
+  },
+  {
+    title: 'Sign-in',
+    hint: 'A whole class on campus Wi-Fi shares the network count.',
+    rules: [
+      { id: 'login-ip', label: 'One network' },
+      { id: 'login-email', label: 'One email' },
+    ],
+  },
+  {
+    title: 'Your password',
+    hint: 'These count password attempts on your own account.',
+    rules: [
+      { id: 'change-password', label: 'Change password' },
+      { id: 'clear-signup-limit', label: 'Clear sign-up limits' },
+    ],
+  },
+];
+
+const emptyRule = { max: '', windowMinutes: '' };
+
+function ruleValue(rules, id) {
+  return rules[id] || emptyRule;
+}
+
 export default function RateLimits() {
-  const [max, setMax] = useState('20');
-  const [windowMinutes, setWindowMinutes] = useState('15');
+  const [rules, setRules] = useState({});
   const [password, setPassword] = useState('');
   const [loaded, setLoaded] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState('');
   const [error, setError] = useState('');
+
+  const applyRules = (list) => {
+    setRules(Object.fromEntries(list.map((rule) => [rule.id, { max: String(rule.max), windowMinutes: String(rule.windowMinutes) }])));
+  };
 
   useEffect(() => {
     document.title = 'GO CERTIFY - Rate limits';
     const controller = new AbortController();
-    api('/admin/signup-limit', { signal: controller.signal }).then((rule) => {
-      setMax(String(rule.max));
-      setWindowMinutes(String(rule.windowMinutes));
+    api('/admin/rate-limits', { signal: controller.signal }).then((data) => {
+      applyRules(data.rules);
       setLoaded(true);
     }).catch((requestError) => {
       if (requestError.name !== 'AbortError') setError(requestError.message);
@@ -24,36 +65,49 @@ export default function RateLimits() {
     return () => controller.abort();
   }, []);
 
-  const save = async (event) => {
+  const updateRule = (id, key, value) => {
+    setRules((current) => ({ ...current, [id]: { ...ruleValue(current, id), [key]: value } }));
+  };
+
+  const saveCard = async (event, card) => {
     event.preventDefault();
-    const nextMax = Number(max);
-    const nextMinutes = Number(windowMinutes);
-    if (!Number.isInteger(nextMax) || nextMax < 1 || nextMax > 500 ||
-      !Number.isInteger(nextMinutes) || nextMinutes < 1 || nextMinutes > 180) {
+    const payload = card.rules.map((rule) => ({
+      id: rule.id,
+      max: Number(ruleValue(rules, rule.id).max),
+      windowMinutes: Number(ruleValue(rules, rule.id).windowMinutes),
+    }));
+    if (payload.some((rule) => !Number.isInteger(rule.max) || rule.max < 1 || rule.max > 500 ||
+      !Number.isInteger(rule.windowMinutes) || rule.windowMinutes < 1 || rule.windowMinutes > 180)) {
       const text = 'Enter 1 to 500 attempts and a window of 1 to 180 minutes.';
       setError(text);
       await notifyError(text, 'Check the limit');
       return;
     }
-    setBusy(true);
+    setSaving(card.title);
     setError('');
     try {
-      const saved = await api('/admin/signup-limit', { method: 'PATCH', body: { max: nextMax, windowMinutes: nextMinutes } });
-      setMax(String(saved.max));
-      setWindowMinutes(String(saved.windowMinutes));
-      await notifySuccess('Sign-up limit saved', `${saved.max} attempts are allowed from one network every ${saved.windowMinutes} minutes.`);
+      const saved = await api('/admin/rate-limits', { method: 'PATCH', body: { rules: payload } });
+      const savedIds = new Set(payload.map((rule) => rule.id));
+      setRules((current) => {
+        const next = { ...current };
+        for (const rule of saved.rules) {
+          if (savedIds.has(rule.id)) next[rule.id] = { max: String(rule.max), windowMinutes: String(rule.windowMinutes) };
+        }
+        return next;
+      });
+      await notifySuccess('Limits saved', `${card.title} was updated.`);
     } catch (requestError) {
-      const text = requestError.message || 'Unable to save the sign-up limit.';
+      const text = requestError.message || 'Unable to save those limits.';
       setError(text);
-      await notifyError(text, 'Limit not saved');
+      await notifyError(text, 'Limits not saved');
     } finally {
-      setBusy(false);
+      setSaving('');
     }
   };
 
   const clearLimits = async (event) => {
     event.preventDefault();
-    setBusy(true);
+    setSaving('clear');
     setError('');
     try {
       await api('/admin/signup-limit/clear', { method: 'POST', body: { password } });
@@ -64,7 +118,7 @@ export default function RateLimits() {
       setError(text);
       await notifyError(text, 'Limits not cleared');
     } finally {
-      setBusy(false);
+      setSaving('');
     }
   };
 
@@ -73,55 +127,33 @@ export default function RateLimits() {
       <header className="workspace-heading">
         <p className="eyebrow">ADMINISTRATION</p>
         <h1>Rate limits</h1>
-        <p>Each card is one limit. Sign-up from one network is the only number you can change. The others stay fixed.</p>
+        <p>Set the attempts and the minutes for each limit. Save applies to that card. The next attempt uses the new numbers.</p>
       </header>
       {error && <p className="form-error" role="alert">{error}</p>}
-      {!loaded && !error && <LoadingScreen label="Loading the sign-up limit" />}
+      {!loaded && !error && <LoadingScreen label="Loading rate limits" />}
       {loaded && <div className="limit-grid">
-        <section className="workspace-card workspace-card--form limit-card">
-          <h2>Sign-up from one network</h2>
-          <form className="workspace-form" onSubmit={save}>
-            <div className="limit-fields">
-              <div>
-                <label className="form-label" htmlFor="signup-max">Maximum</label>
-                <input id="signup-max" className="form-control form-input" type="number" inputMode="numeric" required min="1" max="500" step="1"
-                  value={max} onChange={(event) => setMax(event.target.value)} />
-              </div>
-              <div>
-                <label className="form-label" htmlFor="signup-minutes">Minutes</label>
-                <input id="signup-minutes" className="form-control form-input" type="number" inputMode="numeric" required min="1" max="180" step="1"
-                  value={windowMinutes} onChange={(event) => setWindowMinutes(event.target.value)} />
-              </div>
+        {CARDS.map((card) => <section key={card.title} className="workspace-card workspace-card--form limit-card">
+          <h2>{card.title}</h2>
+          <form className="workspace-form" onSubmit={(event) => saveCard(event, card)}>
+            <div className="limit-rule limit-rule-head" aria-hidden="true">
+              <span />
+              <span>Attempts</span>
+              <span>Minutes</span>
             </div>
-            <p className="form-hint">Password and Google sign-up share this. Default 20 every 15 minutes.</p>
-            <button className="command-button" type="submit" disabled={busy}>{busy ? 'Saving...' : 'Save'}</button>
+            {card.rules.map((rule) => {
+              const value = ruleValue(rules, rule.id);
+              return <div key={rule.id} className="limit-rule">
+                <label className="form-label" htmlFor={`${rule.id}-max`}>{rule.label}</label>
+                <input id={`${rule.id}-max`} className="form-control form-input" type="number" inputMode="numeric" required min="1" max="500" step="1" aria-label={`${rule.label} attempts`}
+                  value={value.max} onChange={(event) => updateRule(rule.id, 'max', event.target.value)} />
+                <input id={`${rule.id}-minutes`} className="form-control form-input" type="number" inputMode="numeric" required min="1" max="180" step="1" aria-label={`${rule.label} minutes`}
+                  value={value.windowMinutes} onChange={(event) => updateRule(rule.id, 'windowMinutes', event.target.value)} />
+              </div>;
+            })}
+            <p className="form-hint">{card.hint}</p>
+            <button className="command-button" type="submit" disabled={!!saving}>{saving === card.title ? 'Saving...' : 'Save'}</button>
           </form>
-        </section>
-        <section className="workspace-card limit-card">
-          <h2>Each email</h2>
-          <ul className="limit-list">
-            <li><span>Password sign-up</span><strong>8</strong></li>
-            <li><span>Google sign-up</span><strong>10</strong></li>
-            <li><span>Finish Google sign-up</span><strong>8</strong></li>
-          </ul>
-          <p className="form-hint">Fixed. Counted separately from the shared network.</p>
-        </section>
-        <section className="workspace-card limit-card">
-          <h2>Sign-in</h2>
-          <ul className="limit-list">
-            <li><span>One network</span><strong>40</strong></li>
-            <li><span>One email</span><strong>10</strong></li>
-          </ul>
-          <p className="form-hint">Fixed. Every 15 minutes.</p>
-        </section>
-        <section className="workspace-card limit-card">
-          <h2>Your password</h2>
-          <ul className="limit-list">
-            <li><span>Change password</span><strong>10</strong></li>
-            <li><span>Clear sign-up limits</span><strong>8</strong></li>
-          </ul>
-          <p className="form-hint">Fixed. Every 15 minutes.</p>
-        </section>
+        </section>)}
         <section className="workspace-card workspace-card--form limit-card">
           <h2>Clear sign-up limits</h2>
           <p className="form-hint">Unblocks a class on the same Wi-Fi. The saved maximum stays the same.</p>
@@ -129,7 +161,7 @@ export default function RateLimits() {
             <label className="form-label" htmlFor="signup-clear-password">Your password</label>
             <input id="signup-clear-password" className="form-control form-input" type="password" required autoComplete="current-password"
               value={password} onChange={(event) => setPassword(event.target.value)} />
-            <button className="command-button" type="submit" disabled={busy}>Clear</button>
+            <button className="command-button" type="submit" disabled={!!saving}>{saving === 'clear' ? 'Clearing...' : 'Clear'}</button>
           </form>
         </section>
       </div>}

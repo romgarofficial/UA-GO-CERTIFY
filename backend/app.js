@@ -34,8 +34,16 @@ class HttpError extends Error {
   }
 }
 
-const SIGNUP_NETWORK_MAX = 20;
-const SIGNUP_NETWORK_MINUTES = 15;
+const RATE_RULES = [
+  { id: 'signup-network', kind: 'signup-ip', label: 'Sign-up from one network', max: 20, windowMinutes: 15 },
+  { id: 'register-email', kind: 'register-email', label: 'Password sign-up for one email', max: 8, windowMinutes: 15 },
+  { id: 'sso-email', kind: 'sso-email', label: 'Google sign-up for one email', max: 10, windowMinutes: 15 },
+  { id: 'sso-complete', kind: 'sso-complete', label: 'Finish Google sign-up', max: 8, windowMinutes: 15 },
+  { id: 'login-ip', kind: 'login-ip', label: 'Sign-in from one network', max: 40, windowMinutes: 15 },
+  { id: 'login-email', kind: 'login-email', label: 'Sign-in for one email', max: 10, windowMinutes: 15 },
+  { id: 'change-password', kind: 'change-password', label: 'Change password', max: 10, windowMinutes: 15 },
+  { id: 'clear-signup-limit', kind: 'clear-signup-limit', label: 'Clear sign-up limits', max: 8, windowMinutes: 15 },
+];
 
 async function limit(kind, value, max, windowMs) {
   const now = Date.now();
@@ -49,16 +57,31 @@ async function limit(kind, value, max, windowMs) {
   if (count.count > max) throw new HttpError(429, 'Too many attempts. Please try again later.');
 }
 
-async function signupNetworkRule() {
-  const saved = await SignupLimit.findById('signup-network').lean();
-  const max = Number.isInteger(saved?.max) ? saved.max : SIGNUP_NETWORK_MAX;
-  const windowMinutes = Number.isInteger(saved?.windowMinutes) ? saved.windowMinutes : SIGNUP_NETWORK_MINUTES;
-  return { max, windowMinutes };
+function defaultRateRule(id) {
+  return RATE_RULES.find((rule) => rule.id === id);
+}
+
+async function listRateRules() {
+  const saved = await SignupLimit.find({ _id: { $in: RATE_RULES.map((rule) => rule.id) } }).lean();
+  const byId = new Map(saved.map((item) => [String(item._id), item]));
+  return RATE_RULES.map((rule) => {
+    const item = byId.get(rule.id);
+    return {
+      id: rule.id,
+      max: Number.isInteger(item?.max) ? item.max : rule.max,
+      windowMinutes: Number.isInteger(item?.windowMinutes) ? item.windowMinutes : rule.windowMinutes,
+    };
+  });
+}
+
+async function limitByRule(id, value) {
+  const fallback = defaultRateRule(id);
+  const [rule] = (await listRateRules()).filter((item) => item.id === id);
+  await limit(fallback.kind, value, rule.max, rule.windowMinutes * 60 * 1000);
 }
 
 async function limitSignupNetwork(ip) {
-  const rule = await signupNetworkRule();
-  await limit('signup-ip', ip, rule.max, rule.windowMinutes * 60 * 1000);
+  await limitByRule('signup-network', ip);
 }
 
 async function createUser(email, passwordHash, profile) {
@@ -559,7 +582,7 @@ export function createApp() {
       !isUaEmail(email) || typeof password !== 'string') {
       throw new HttpError(400, 'Enter a first name, last name, UA email, and password.');
     }
-    await limit('register-email', email, 8, 15 * 60 * 1000);
+    await limitByRule('register-email', email);
     if (!validPassword(password)) {
       throw new HttpError(400, 'Password must have at least 8 characters, one capital letter, one number, and one special character.');
     }
@@ -583,11 +606,11 @@ export function createApp() {
   app.post('/api/auth/login', async (req, res) => {
     const email = normalizeEmail(req.body?.email);
     const password = req.body?.password;
-    await limit('login-ip', req.ip, 40, 15 * 60 * 1000);
+    await limitByRule('login-ip', req.ip);
     if (!isUaEmail(email) || typeof password !== 'string' || Buffer.byteLength(password) > 128) {
       throw new HttpError(400, 'Enter your UA email and password.');
     }
-    await limit('login-email', email, 10, 15 * 60 * 1000);
+    await limitByRule('login-email', email);
     const user = await User.findOne({ email });
     const matches = user?.passwordHash
       ? await verifyPassword(password, user.passwordHash)
@@ -623,7 +646,7 @@ export function createApp() {
     const pending = readPendingSignup(req);
     if (!pending) throw new HttpError(401, 'Your Google sign-up expired. Start again.');
     const password = req.body?.password;
-    await limit('sso-complete', pending.email, 8, 15 * 60 * 1000);
+    await limitByRule('sso-complete', pending.email);
     if (!validPassword(password)) {
       throw new HttpError(400, 'Password must have at least 8 characters, one capital letter, one number, and one special character.');
     }
@@ -674,7 +697,7 @@ export function createApp() {
       const identity = await verifyGoogleIdToken(idToken, {
         audience: process.env.GOOGLE_CLIENT_ID, nonce: req.cookies.ua_sso_nonce,
       });
-      await limit('sso-email', identity.email, 10, 15 * 60 * 1000);
+      await limitByRule('sso-email', identity.email);
       const result = await accountFromGoogle(identity);
       res.clearCookie('ua_sso_state', clear);
       res.clearCookie('ua_sso_nonce', clear);
@@ -723,7 +746,7 @@ export function createApp() {
 
   app.post('/api/auth/password', requireUser, async (req, res) => {
     const { currentPassword, password, confirmPassword } = req.body || {};
-    await limit('change-password', String(req.user._id), 10, 15 * 60 * 1000);
+    await limitByRule('change-password', String(req.user._id));
     if (req.user.passwordHash && (typeof currentPassword !== 'string' || Buffer.byteLength(currentPassword) > 128 ||
       !await verifyPassword(currentPassword, req.user.passwordHash))) {
       throw new HttpError(400, 'Current password is incorrect.');
@@ -751,27 +774,33 @@ export function createApp() {
     res.json({ message: 'Signed out.' });
   });
 
-  app.get('/api/admin/signup-limit', requireUser, requireRole('admin'), async (req, res) => {
-    res.json(await signupNetworkRule());
+  app.get('/api/admin/rate-limits', requireUser, requireRole('admin'), async (req, res) => {
+    res.json({ rules: await listRateRules() });
   });
 
-  app.patch('/api/admin/signup-limit', requireUser, requireRole('admin'), async (req, res) => {
-    const { max, windowMinutes } = req.body || {};
-    if (!req.body || Object.keys(req.body).some((key) => !['max', 'windowMinutes'].includes(key)) ||
-      !Number.isInteger(max) || max < 1 || max > 500 ||
-      !Number.isInteger(windowMinutes) || windowMinutes < 1 || windowMinutes > 180) {
+  app.patch('/api/admin/rate-limits', requireUser, requireRole('admin'), async (req, res) => {
+    const rules = req.body?.rules;
+    const valid = Array.isArray(rules) && rules.length > 0 && rules.length <= RATE_RULES.length &&
+      req.body && Object.keys(req.body).every((key) => key === 'rules') &&
+      rules.every((rule) => rule && typeof rule === 'object' && !Array.isArray(rule) &&
+        Object.keys(rule).every((key) => ['id', 'max', 'windowMinutes'].includes(key)) &&
+        defaultRateRule(rule.id) && Number.isInteger(rule.max) && rule.max >= 1 && rule.max <= 500 &&
+        Number.isInteger(rule.windowMinutes) && rule.windowMinutes >= 1 && rule.windowMinutes <= 180);
+    if (!valid || new Set(rules.map((rule) => rule.id)).size !== rules.length) {
       throw new HttpError(400, 'Enter 1 to 500 attempts and a window of 1 to 180 minutes.');
     }
-    await SignupLimit.findByIdAndUpdate('signup-network', { max, windowMinutes }, { upsert: true, returnDocument: 'after' });
+    await Promise.all(rules.map((rule) => SignupLimit.findByIdAndUpdate(
+      rule.id, { max: rule.max, windowMinutes: rule.windowMinutes }, { upsert: true },
+    )));
     await writeAudit({
-      actor: req.user._id, action: 'signup-limit', targetType: 'setting', targetId: 'signup-network',
-      reason: `Set sign-up from one network to ${max} attempts in ${windowMinutes} minutes.`,
+      actor: req.user._id, action: 'rate-limit', targetType: 'setting', targetId: rules.map((rule) => rule.id).join(','),
+      reason: rules.map((rule) => `${defaultRateRule(rule.id).label}: ${rule.max} attempts in ${rule.windowMinutes} minutes.`).join(' ').slice(0, 500),
     });
-    res.json({ max, windowMinutes });
+    res.json({ rules: await listRateRules() });
   });
 
   app.post('/api/admin/signup-limit/clear', requireUser, requireRole('admin'), async (req, res) => {
-    await limit('clear-signup-limit', String(req.user._id), 8, 15 * 60 * 1000);
+    await limitByRule('clear-signup-limit', String(req.user._id));
     await confirmActorPassword(req.user, req.body?.password, 'Set a password in profile settings before clearing sign-up limits.');
     const cleared = await RateLimit.deleteMany({ _id: /^signup-ip:/ });
     await writeAudit({

@@ -42,6 +42,7 @@ export default function Manage() {
   const [allocateTarget, setAllocateTarget] = useState(null);
   const [allocateCount, setAllocateCount] = useState('1');
   const [allocateError, setAllocateError] = useState('');
+  const [tab, setTab] = useState('classes');
 
   const loadData = async () => {
     const [examData, classData, yearData] = await Promise.all([
@@ -217,40 +218,47 @@ export default function Manage() {
           <div className="workspace-card"><span>Results to review</span><CountUp value={summary?.pendingReviews || 0} /></div>
           <div className="workspace-card"><span>Students without an exam code</span><CountUp value={summary?.missingExamCodes || 0} /></div>
         </div>
-        {summary?.items?.length > 0 && <section className="workspace-card">
+        <nav className="class-tabs" aria-label="Class sections">
+          {[['classes', 'Classes'], ['attention', 'Needs attention']].map(([id, label]) => (
+            <button key={id} type="button" className={tab === id ? 'class-tab active' : 'class-tab'} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>
+          ))}
+        </nav>
+        {tab === 'attention' && <section className="workspace-card" role="tabpanel">
           <h2>Needs attention</h2>
-          <ul className="staff-list">{summary.items.map((item) => (
+          {summary?.items?.length > 0 ? <ul className="staff-list">{summary.items.map((item) => (
             <li key={item.id}><span>{item.message}</span><Link className="text-link" to={item.path}>Open</Link></li>
-          ))}</ul>
+          ))}</ul> : <p>Nothing is waiting.</p>}
         </section>}
-        <section className="workspace-card filter-panel">
-          <div className="management-heading">
-            <div>
-              <h2>Class directory</h2>
-              <p className="form-hint">Archive a class before deleting it once codes are assigned. Deleting asks for your password and removes the class, roster, and codes.</p>
+        {tab === 'classes' && <>
+          <section className="workspace-card filter-panel" role="tabpanel">
+            <div className="management-heading">
+              <div>
+                <h2>Class directory</h2>
+                <p className="form-hint">Archive a class before deleting it once codes are assigned. Deleting asks for your password and removes the class, roster, and codes.</p>
+              </div>
+              <button type="button" className="action-button action-button-inline" disabled={busy}
+                onClick={() => { setEditorError(''); setEditor({ ...emptyForm }); }}>Create class</button>
             </div>
-            <button type="button" className="action-button action-button-inline" disabled={busy}
-              onClick={() => { setEditorError(''); setEditor({ ...emptyForm }); }}>Create class</button>
-          </div>
-          <div className="admin-create-form">
-            <div><label className="form-label" htmlFor="class-search">Search</label>
-              <input id="class-search" className="form-control form-input" type="search" value={classSearch}
-                onChange={(event) => setClassSearch(event.target.value)} placeholder="Year, section, certification or teacher" /></div>
-            <div><label className="form-label" htmlFor="class-status">Status</label>
-              <select id="class-status" className="form-control form-input" value={classStatus} onChange={(event) => setClassStatus(event.target.value)}>
-                <option value="all">All classes</option><option value="active">Active</option><option value="archived">Archived</option>
-              </select></div>
-            <div><label className="form-label" htmlFor="class-sort">Sort by</label>
-              <select id="class-sort" className="form-control form-input" value={classSort} onChange={(event) => setClassSort(event.target.value)}>
-                <option value="recent">Most recent</option><option value="name">Year and section</option>
-              </select></div>
-          </div>
-        </section>
-        <section className="workspace-card table-panel">
-          <h2>Classes</h2>
-          <DataTable key={`${classSearch}|${classStatus}|${classSort}`} label="Class directory" columns={columns}
-            rows={visibleClasses} rowKey={(item) => item.id} emptyMessage="No classes match your search." />
-        </section>
+            <div className="admin-create-form">
+              <div><label className="form-label" htmlFor="class-search">Search</label>
+                <input id="class-search" className="form-control form-input" type="search" value={classSearch}
+                  onChange={(event) => setClassSearch(event.target.value)} placeholder="Year, section, certification or teacher" /></div>
+              <div><label className="form-label" htmlFor="class-status">Status</label>
+                <select id="class-status" className="form-control form-input" value={classStatus} onChange={(event) => setClassStatus(event.target.value)}>
+                  <option value="all">All classes</option><option value="active">Active</option><option value="archived">Archived</option>
+                </select></div>
+              <div><label className="form-label" htmlFor="class-sort">Sort by</label>
+                <select id="class-sort" className="form-control form-input" value={classSort} onChange={(event) => setClassSort(event.target.value)}>
+                  <option value="recent">Most recent</option><option value="name">Year and section</option>
+                </select></div>
+            </div>
+          </section>
+          <section className="workspace-card table-panel">
+            <h2>Classes</h2>
+            <DataTable key={`${classSearch}|${classStatus}|${classSort}`} label="Class directory" columns={columns}
+              rows={visibleClasses} rowKey={(item) => item.id} emptyMessage="No classes match your search." />
+          </section>
+        </>}
       </>}
       <Modal show={!!allocateTarget} onHide={() => !busy && setAllocateTarget(null)} centered className="management-modal">
         {allocateTarget && <form onSubmit={allocateVouchers}>

@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Modal } from 'react-bootstrap';
-import { Eye, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Eye, Pencil, Plus, Trash2, UserPlus } from 'lucide-react';
 import CountUp from '../components/CountUp';
 import DataTable from '../components/DataTable';
 import RowAction, { rowIcon } from '../components/RowAction';
 import LoadingScreen from '../components/LoadingScreen';
+import { personName } from '../personName';
 import { api } from '../services/api';
 import { notifyError, notifySuccess } from '../services/feedback';
 
@@ -42,6 +43,13 @@ export default function Vouchers() {
   const [deleteVoucher, setDeleteVoucher] = useState(null);
   const [deletePassword, setDeletePassword] = useState('');
   const [deleteError, setDeleteError] = useState('');
+  const [assignVoucher, setAssignVoucher] = useState(null);
+  const [assignClasses, setAssignClasses] = useState([]);
+  const [assignClassId, setAssignClassId] = useState('');
+  const [assignStudents, setAssignStudents] = useState([]);
+  const [assignEmail, setAssignEmail] = useState('');
+  const [assignError, setAssignError] = useState('');
+  const [assignLoading, setAssignLoading] = useState(false);
 
   const loadSets = async () => {
     const [data, counts] = await Promise.all([api('/voucher-sets'), api('/vouchers')]);
@@ -199,6 +207,84 @@ export default function Vouchers() {
     }
   };
 
+  const loadAssignStudents = async (classId) => {
+    if (!classId) {
+      setAssignStudents([]);
+      setAssignEmail('');
+      return;
+    }
+    const data = await api(`/classes/${classId}/roster`);
+    const waiting = data.students
+      .filter((student) => !student.certificationAssigned)
+      .map((student) => {
+        const name = personName(student.firstName, student.lastName, student.email);
+        return { email: student.email, name, label: name === student.email ? student.email : `${name} · ${student.email}` };
+      })
+      .sort((a, b) => a.label.localeCompare(b.label));
+    setAssignStudents(waiting);
+    setAssignEmail('');
+  };
+
+  const openAssign = async (item) => {
+    setAssignError('');
+    setAssignVoucher(item);
+    setAssignEmail('');
+    setAssignStudents([]);
+    setAssignClassId(item.classId || '');
+    setAssignClasses(item.classId ? [{ id: item.classId, label: item.className || 'Reserved class' }] : []);
+    setAssignLoading(true);
+    try {
+      const data = await api('/classes');
+      const choices = (item.classId
+        ? data.classes.filter((classroom) => classroom.id === item.classId)
+        : data.classes.filter((classroom) => !classroom.archived))
+        .map((classroom) => ({ id: classroom.id, label: `${classroom.year} - ${classroom.section}` }));
+      setAssignClasses(choices);
+      if (item.classId) await loadAssignStudents(item.classId);
+    } catch (requestError) {
+      setAssignError(requestError.message || 'Unable to load classes.');
+    } finally {
+      setAssignLoading(false);
+    }
+  };
+
+  const changeAssignClass = async (classId) => {
+    setAssignClassId(classId);
+    setAssignError('');
+    setAssignLoading(true);
+    try {
+      await loadAssignStudents(classId);
+    } catch (requestError) {
+      setAssignStudents([]);
+      setAssignError(requestError.message || 'Unable to load that class roster.');
+    } finally {
+      setAssignLoading(false);
+    }
+  };
+
+  const assignToStudent = async (event) => {
+    event.preventDefault();
+    if (!assignVoucher || !assignClassId || !assignEmail) return;
+    setBusy(true);
+    setAssignError('');
+    try {
+      const student = assignStudents.find((item) => item.email === assignEmail);
+      await api(`/vouchers/${assignVoucher.id}/assign`, { method: 'POST', body: { classId: assignClassId, email: assignEmail } });
+      const setId = viewSet?.id;
+      setAssignVoucher(null);
+      const next = await loadSets();
+      const updated = setId ? next.find((item) => item.id === setId) : null;
+      if (updated) await openView(updated);
+      await notifySuccess('Voucher assigned', `${student?.name || assignEmail} can now use this exam code.`);
+    } catch (requestError) {
+      const text = requestError.message || 'Unable to assign this voucher.';
+      setAssignError(text);
+      await notifyError(text, 'Voucher not assigned');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const setColumns = [
     { key: 'set', label: 'Set #', render: (item) => item.name },
     { key: 'expires', label: 'Expiration date', render: (item) => voucherDate(item.expiresOn) },
@@ -215,9 +301,18 @@ export default function Vouchers() {
     { key: 'code', label: 'Voucher', render: (item) => <code>{item.code}</code> },
     { key: 'status', label: 'Status', render: (item) => voucherStatus(item) },
     { key: 'class', label: 'Class', render: (item) => item.className || '—' },
-    { key: 'actions', label: 'Actions', render: (item) => <div className="row-actions">
-      <RowAction label={item.canDelete ? 'Delete voucher' : 'A reserved or assigned voucher cannot be deleted.'} className="row-action-danger" disabled={busy || !item.canDelete} onClick={() => { setDeleteError(''); setDeletePassword(''); setDeleteSet(null); setDeleteVoucher(item); }}><Trash2 {...rowIcon} /></RowAction>
-    </div> },
+    { key: 'student', label: 'Student', render: (item) => item.studentName || item.studentEmail || '—' },
+    { key: 'actions', label: 'Actions', render: (item) => {
+      const assignLabel = item.status === 'assigned'
+        ? 'This voucher is already given to a student.'
+        : item.expired
+          ? 'This voucher is past its expiration date.'
+          : 'Assign this voucher to a student';
+      return <div className="row-actions">
+        <RowAction label={assignLabel} className="row-action-add" disabled={busy || item.status === 'assigned' || item.expired} onClick={() => openAssign(item)}><UserPlus {...rowIcon} /></RowAction>
+        <RowAction label={item.canDelete ? 'Delete voucher' : 'A reserved or assigned voucher cannot be deleted.'} className="row-action-danger" disabled={busy || !item.canDelete} onClick={() => { setDeleteError(''); setDeletePassword(''); setDeleteSet(null); setDeleteVoucher(item); }}><Trash2 {...rowIcon} /></RowAction>
+      </div>;
+    } },
   ];
 
   return (
@@ -274,6 +369,35 @@ export default function Vouchers() {
             <button type="button" className="result-button" disabled={busy} onClick={() => setViewSet(null)}>Close</button>
           </Modal.Footer>
         </>}
+      </Modal>
+      <Modal show={!!assignVoucher} onHide={() => !busy && setAssignVoucher(null)} centered className="management-modal">
+        {assignVoucher && <form onSubmit={assignToStudent}>
+          <Modal.Header closeButton><Modal.Title>Assign voucher</Modal.Title></Modal.Header>
+          <Modal.Body>
+            <p className="form-hint">{assignVoucher.classId
+              ? `This voucher is reserved for ${assignVoucher.className}. Choose a student in that class who does not already have an exam code.`
+              : 'Choose an active class, then a student on its roster who does not already have an exam code. The voucher is given to that student.'}</p>
+            <p><code>{assignVoucher.code}</code></p>
+            <label className="form-label" htmlFor="assign-class">Class</label>
+            <select id="assign-class" className="form-control form-input" required disabled={busy || assignLoading || !!assignVoucher.classId}
+              value={assignClassId} onChange={(event) => changeAssignClass(event.target.value)}>
+              <option value="">Select a class</option>
+              {assignClasses.map((classroom) => <option key={classroom.id} value={classroom.id}>{classroom.label}</option>)}
+            </select>
+            <label className="form-label" htmlFor="assign-student">Student</label>
+            <select id="assign-student" className="form-control form-input" required disabled={busy || assignLoading || !assignClassId}
+              value={assignEmail} onChange={(event) => setAssignEmail(event.target.value)}>
+              <option value="">{assignClassId ? 'Select a student' : 'Select a class first'}</option>
+              {assignStudents.map((student) => <option key={student.email} value={student.email}>{student.label}</option>)}
+            </select>
+            {assignClassId && !assignLoading && assignStudents.length === 0 && <p className="form-hint">Every enrolled student already has an exam code.</p>}
+            {assignError && <p className="form-error" role="alert">{assignError}</p>}
+          </Modal.Body>
+          <Modal.Footer>
+            <button type="button" className="result-button" disabled={busy} onClick={() => setAssignVoucher(null)}>Cancel</button>
+            <button type="submit" className="command-button" disabled={busy || assignLoading || !assignClassId || !assignEmail}>{busy ? 'Assigning...' : 'Assign voucher'}</button>
+          </Modal.Footer>
+        </form>}
       </Modal>
       <Modal show={!!addSet} onHide={() => !busy && setAddSet(null)} centered className="management-modal">
         {addSet && <form onSubmit={addVouchers}>

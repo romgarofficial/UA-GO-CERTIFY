@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Award, BarChart3, Bell, CalendarRange, ClipboardCheck, GraduationCap, KeyRound,
+  Award, BarChart3, Bell, CalendarRange, ClipboardCheck, Gauge, GraduationCap, KeyRound,
   LayoutDashboard, School, Settings, Ticket, Upload, Users,
 } from 'lucide-react';
 import { NavLink, useLocation } from 'react-router-dom';
@@ -16,6 +16,7 @@ const icons = {
   '/admin/users': Users,
   '/admin/applications': ClipboardCheck,
   '/admin/classes': School,
+  '/admin/rate-limits': Gauge,
   '/manage': GraduationCap,
   '/manage/imports': Upload,
   '/reports': BarChart3,
@@ -89,6 +90,7 @@ export default function WorkspaceShell({ children }) {
     { to: '/admin/users', label: 'Users' },
     { to: '/admin/applications', label: 'Teacher applications' },
     { to: '/admin/classes', label: 'Class oversight' },
+    { to: '/admin/rate-limits', label: 'Rate limits' },
   ] : user.role === 'student' ? [
     { to: '/dashboard', label: 'My codes' },
   ] : [

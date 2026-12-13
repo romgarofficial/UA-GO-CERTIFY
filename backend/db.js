@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { Assignment, AuditLog, Classroom, Enrollment, Exam, ImportBatch, Notification, RateLimit, SchoolYear, Session, User, Voucher, VoucherSet } from './models.js';
+import { Assignment, AuditLog, Classroom, Enrollment, Exam, ImportBatch, Notification, RateLimit, SchoolYear, Session, SignupLimit, User, Voucher, VoucherSet } from './models.js';
 import { getConfig } from './config.js';
 
 let connectionPromise;
@@ -19,7 +19,7 @@ export async function connectDb() {
           if (error.code !== 27) throw error;
         }
       }
-      await Promise.all([User, Session, RateLimit, Exam, SchoolYear, Classroom, Enrollment, ImportBatch, Assignment, VoucherSet, Voucher, Notification, AuditLog].map((model) => model.init()));
+      await Promise.all([User, Session, RateLimit, SignupLimit, Exam, SchoolYear, Classroom, Enrollment, ImportBatch, Assignment, VoucherSet, Voucher, Notification, AuditLog].map((model) => model.init()));
     }).catch((error) => {
       connectionPromise = undefined;
       throw error;

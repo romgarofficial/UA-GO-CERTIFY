@@ -186,7 +186,8 @@ export default function Manage() {
     { key: 'class', label: 'Class', render: (item) => `${item.year} - ${item.section}` },
     { key: 'exam', label: 'Certification', render: (item) => examName(item.examType) },
     { key: 'teacher', label: 'Lead teacher', render: (item) => item.teacherEmail || 'Unavailable' },
-    { key: 'codes', label: 'Codes', render: (item) => item.voucherHeld ? `${item.assignmentCount} · ${item.voucherHeld} reserved` : item.assignmentCount },
+    { key: 'gmetrix', label: 'GMetrix', render: (item) => item.practiceCount || 0 },
+    { key: 'its', label: 'ITS', render: (item) => item.voucherHeld ? `${item.examCount || 0} · ${item.voucherHeld} reserved` : (item.examCount || 0) },
     { key: 'status', label: 'Status', render: (item) => item.archived ? 'Archived' : 'Active' },
     { key: 'actions', label: 'Actions', render: (item) => <div className="row-actions">
       <RowAction label="Open class" to={`/manage/classes/${item.id}`}><FolderOpen {...rowIcon} /></RowAction>

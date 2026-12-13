@@ -18,6 +18,7 @@ const Reports = lazy(() => import('./pages/Reports'));
 const Admin = lazy(() => import('./pages/Admin'));
 const Users = lazy(() => import('./pages/Users'));
 const Vouchers = lazy(() => import('./pages/Vouchers'));
+const RateLimits = lazy(() => import('./pages/RateLimits'));
 const Profile = lazy(() => import('./pages/Profile'));
 const Notifications = lazy(() => import('./pages/Notifications'));
 
@@ -72,6 +73,7 @@ function App() {
           <Route path="/admin" element={<ProtectedRoute roles={['admin']}><Admin /></ProtectedRoute>} />
           <Route path="/admin/users" element={<ProtectedRoute roles={['admin']}><Users /></ProtectedRoute>} />
           <Route path="/admin/vouchers" element={<ProtectedRoute roles={['admin']}><Vouchers /></ProtectedRoute>} />
+          <Route path="/admin/rate-limits" element={<ProtectedRoute roles={['admin']}><RateLimits /></ProtectedRoute>} />
           <Route path="/admin/:section" element={<ProtectedRoute roles={['admin']}><Admin /></ProtectedRoute>} />
           <Route path="/reports" element={<ProtectedRoute roles={['teacher', 'admin']}><Reports /></ProtectedRoute>} />
           <Route path="*" element={<NotFound />} />

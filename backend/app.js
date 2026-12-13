@@ -7,7 +7,7 @@ import { connectDb } from './db.js';
 import {
   exchangeGoogleCode, googleAuthorizationUrl, googleConfigured, passwordSignupAllowed, safeEqual, verifyGoogleIdToken,
 } from './googleAuth.js';
-import { Assignment, AuditLog, Classroom, Enrollment, Exam, ImportBatch, Notification, RateLimit, SchoolYear, Session, User, Voucher, VoucherSet } from './models.js';
+import { Assignment, AuditLog, Classroom, Enrollment, Exam, ImportBatch, Notification, RateLimit, SchoolYear, Session, SignupLimit, User, Voucher, VoucherSet } from './models.js';
 import { notifyAdmins, notifyClassStaff, notifyUser, notifyUserByEmail } from './notify.js';
 import {
   CSV_TEMPLATE, OFFICIAL_TEMPLATE, ROSTER_TEMPLATE, parseAssignments, parseOfficialResults, parseRoster,
@@ -34,16 +34,31 @@ class HttpError extends Error {
   }
 }
 
+const SIGNUP_NETWORK_MAX = 20;
+const SIGNUP_NETWORK_MINUTES = 15;
+
 async function limit(kind, value, max, windowMs) {
   const now = Date.now();
   const bucket = Math.floor(now / windowMs);
-  const id = hashToken(`${kind}:${value}:${bucket}`);
+  const id = `${kind}:${hashToken(`${kind}:${value}:${bucket}`)}`;
   const count = await RateLimit.findOneAndUpdate(
     { _id: id },
-    { $inc: { count: 1 }, $setOnInsert: { expiresAt: new Date((bucket + 2) * windowMs) } },
+    { $inc: { count: 1 }, $setOnInsert: { kind, expiresAt: new Date((bucket + 2) * windowMs) } },
     { upsert: true, returnDocument: 'after' }
   );
   if (count.count > max) throw new HttpError(429, 'Too many attempts. Please try again later.');
+}
+
+async function signupNetworkRule() {
+  const saved = await SignupLimit.findById('signup-network').lean();
+  const max = Number.isInteger(saved?.max) ? saved.max : SIGNUP_NETWORK_MAX;
+  const windowMinutes = Number.isInteger(saved?.windowMinutes) ? saved.windowMinutes : SIGNUP_NETWORK_MINUTES;
+  return { max, windowMinutes };
+}
+
+async function limitSignupNetwork(ip) {
+  const rule = await signupNetworkRule();
+  await limit('signup-ip', ip, rule.max, rule.windowMinutes * 60 * 1000);
 }
 
 async function createUser(email, passwordHash, profile) {
@@ -293,10 +308,27 @@ async function createVoucherSet(expiresAt, userId) {
 }
 
 async function presentVouchers(vouchers) {
-  const [classes, sets] = await Promise.all([
+  const assignmentIds = vouchers.map((item) => item.assignmentId).filter(Boolean);
+  const [classes, sets, assignments] = await Promise.all([
     Classroom.find({ _id: { $in: vouchers.map((item) => item.classId).filter(Boolean) } }).select('section year').lean(),
     VoucherSet.find({ _id: { $in: vouchers.map((item) => item.setId).filter(Boolean) } }).select('number').lean(),
+    Assignment.find({ _id: { $in: assignmentIds } }).select('studentEmail').lean(),
   ]);
+  const emails = [...new Set(assignments.map((item) => item.studentEmail))];
+  const users = await User.find({ email: { $in: emails } }).select('email encryptedFirstName encryptedLastName').lean();
+  const names = new Map(users.map((user) => {
+    let first = '';
+    let last = '';
+    try {
+      first = user.encryptedFirstName ? decryptCode(user.encryptedFirstName) : '';
+      last = user.encryptedLastName ? decryptCode(user.encryptedLastName) : '';
+    } catch {
+      first = '';
+      last = '';
+    }
+    return [user.email, shownName(`${first} ${last}`.trim())];
+  }));
+  const studentByAssignment = new Map(assignments.map((item) => [String(item._id), item.studentEmail]));
   const years = await yearNames(classes.map((item) => item.year));
   const classNames = new Map(classes.map((item) => [String(item._id), `${years.get(item.year) || item.year} - ${item.section}`]));
   const setNames = new Map(sets.map((item) => [String(item._id), `Set ${item.number}`]));
@@ -308,12 +340,16 @@ async function presentVouchers(vouchers) {
     } catch {
       code = '';
     }
+    const studentEmail = item.assignmentId ? studentByAssignment.get(String(item.assignmentId)) || '' : '';
     return {
       id: item._id,
       code: code || 'Unavailable',
       status: item.status,
       expired: item.expiresAt < today,
+      classId: item.classId ? String(item.classId) : '',
       className: item.classId ? (classNames.get(String(item.classId)) || 'Class unavailable') : '',
+      studentName: studentEmail ? (names.get(studentEmail) || '') : '',
+      studentEmail,
       setName: item.setId ? (setNames.get(String(item.setId)) || '') : '',
       expiresOn: item.expiresAt.toISOString().slice(0, 10),
       canDelete: item.status === 'available',
@@ -518,7 +554,7 @@ export function createApp() {
     const lastName = typeof req.body?.lastName === 'string' ? req.body.lastName.trim() : '';
     const email = normalizeEmail(req.body?.email);
     const password = req.body?.password;
-    await limit('register-ip', req.ip, 20, 15 * 60 * 1000);
+    await limitSignupNetwork(req.ip);
     if (!firstName || firstName.length > 100 || !lastName || lastName.length > 100 || /[\r\n]/.test(firstName + lastName) ||
       !isUaEmail(email) || typeof password !== 'string') {
       throw new HttpError(400, 'Enter a first name, last name, UA email, and password.');
@@ -631,7 +667,7 @@ export function createApp() {
       const code = req.query.code;
       if (!safeEqual(req.cookies.ua_sso_state, req.query.state) || typeof req.cookies.ua_sso_nonce !== 'string' ||
         typeof code !== 'string' || code.length < 8 || code.length > 2048) return fail('state');
-      await limit('sso-ip', req.ip, 30, 15 * 60 * 1000);
+      await limitSignupNetwork(req.ip);
       const idToken = await exchangeGoogleCode({
         code, origin, clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET,
       });
@@ -713,6 +749,36 @@ export function createApp() {
     }
     res.clearCookie(SESSION_COOKIE, { httpOnly: true, secure: getConfig().secureCookie, sameSite: 'lax', path: '/' });
     res.json({ message: 'Signed out.' });
+  });
+
+  app.get('/api/admin/signup-limit', requireUser, requireRole('admin'), async (req, res) => {
+    res.json(await signupNetworkRule());
+  });
+
+  app.patch('/api/admin/signup-limit', requireUser, requireRole('admin'), async (req, res) => {
+    const { max, windowMinutes } = req.body || {};
+    if (!req.body || Object.keys(req.body).some((key) => !['max', 'windowMinutes'].includes(key)) ||
+      !Number.isInteger(max) || max < 1 || max > 500 ||
+      !Number.isInteger(windowMinutes) || windowMinutes < 1 || windowMinutes > 180) {
+      throw new HttpError(400, 'Enter 1 to 500 attempts and a window of 1 to 180 minutes.');
+    }
+    await SignupLimit.findByIdAndUpdate('signup-network', { max, windowMinutes }, { upsert: true, returnDocument: 'after' });
+    await writeAudit({
+      actor: req.user._id, action: 'signup-limit', targetType: 'setting', targetId: 'signup-network',
+      reason: `Set sign-up from one network to ${max} attempts in ${windowMinutes} minutes.`,
+    });
+    res.json({ max, windowMinutes });
+  });
+
+  app.post('/api/admin/signup-limit/clear', requireUser, requireRole('admin'), async (req, res) => {
+    await limit('clear-signup-limit', String(req.user._id), 8, 15 * 60 * 1000);
+    await confirmActorPassword(req.user, req.body?.password, 'Set a password in profile settings before clearing sign-up limits.');
+    const cleared = await RateLimit.deleteMany({ _id: /^signup-ip:/ });
+    await writeAudit({
+      actor: req.user._id, action: 'clear-signup-limit', targetType: 'setting', targetId: 'signup-network',
+      reason: 'Cleared the current sign-up limits for shared networks.',
+    });
+    res.json({ cleared: cleared.deletedCount });
   });
 
   app.get('/api/school-years', requireUser, requireRole('teacher', 'admin'), async (req, res) => {
@@ -1080,27 +1146,40 @@ export function createApp() {
     const [counts, heldCounts] = await Promise.all([
       Assignment.aggregate([
         { $match: { classId: { $in: classIds }, codeStatus: { $ne: 'revoked' } } },
-        { $group: { _id: '$classId', count: { $sum: 1 } } },
+        { $group: { _id: { classId: '$classId', codeType: '$codeType' }, count: { $sum: 1 } } },
       ]),
       Voucher.aggregate([
         { $match: { classId: { $in: classIds }, status: 'held' } },
         { $group: { _id: '$classId', count: { $sum: 1 } } },
       ]),
     ]);
-    const assignmentCounts = new Map(counts.map((item) => [String(item._id), item.count]));
+    const practiceCounts = new Map();
+    const examCounts = new Map();
+    for (const item of counts) {
+      const key = String(item._id.classId);
+      if (item._id.codeType === 'gmetrix') practiceCounts.set(key, item.count);
+      else if (item._id.codeType === 'its') examCounts.set(key, item.count);
+    }
     const voucherHeld = new Map(heldCounts.map((item) => [String(item._id), item.count]));
-    res.json({ classes: classes.map((item) => ({
+    res.json({ classes: classes.map((item) => {
+      const id = String(item._id);
+      const practiceCount = practiceCounts.get(id) || 0;
+      const examCount = examCounts.get(id) || 0;
+      return {
       id: item._id, year: years.get(item.year) || item.year, yearKey: item.year, section: item.section, examType: item.examType,
       ...presentScores(item),
       teacherEmail: emails.get(String(item.createdBy)) || '',
-      teachers: (item.teachers || []).map((id) => emails.get(String(id))).filter(Boolean),
+      teachers: (item.teachers || []).map((teacherId) => emails.get(String(teacherId))).filter(Boolean),
       archived: item.archived === true,
-      assignmentCount: assignmentCounts.get(String(item._id)) || 0,
-      voucherHeld: voucherHeld.get(String(item._id)) || 0,
+      practiceCount,
+      examCount,
+      assignmentCount: practiceCount + examCount,
+      voucherHeld: voucherHeld.get(id) || 0,
       canManageTeachers: req.user.role === 'admin' || String(item.createdBy) === String(req.user._id),
       canDelete: (req.user.role === 'admin' || String(item.createdBy) === String(req.user._id)) &&
-        (item.archived === true || !assignmentCounts.get(String(item._id))),
-    })) });
+        (item.archived === true || practiceCount + examCount === 0),
+    };
+    }) });
   });
 
   app.patch('/api/classes/:id', requireUser, requireRole('teacher', 'admin'), async (req, res) => {
@@ -2325,6 +2404,64 @@ export function createApp() {
       reason: 'Deleted one unused exam voucher.',
     });
     res.json({ message: 'Voucher deleted.' });
+  });
+
+  app.post('/api/vouchers/:id/assign', requireUser, requireRole('admin'), async (req, res) => {
+    if (!isId(req.params.id)) throw new HttpError(400, 'Choose a voucher.');
+    const email = normalizeEmail(req.body?.email);
+    if (!isId(req.body?.classId) || !isUaEmail(email)) throw new HttpError(400, 'Choose a class and a student.');
+    await limit('assign-voucher', String(req.user._id), 80, 15 * 60 * 1000);
+    const classroom = await Classroom.findById(req.body.classId);
+    if (!classroom) throw new HttpError(404, 'Class not found.');
+    if (classroom.archived) throw new HttpError(409, 'Archived classes cannot receive exam vouchers.');
+    if (!await Exam.exists({ slug: classroom.examType })) {
+      throw new HttpError(409, 'This class certification is no longer in the catalog.');
+    }
+    if (!await Enrollment.exists({ classId: classroom._id, studentEmail: email })) {
+      throw new HttpError(404, 'Add the student to this class before assigning a voucher.');
+    }
+    const voucher = await Voucher.findById(req.params.id);
+    if (!voucher) throw new HttpError(404, 'Voucher not found.');
+    if (voucher.status === 'assigned') throw new HttpError(409, 'This voucher is already given to a student.');
+    if (voucher.expiresAt < todayInPhilippines()) throw new HttpError(409, 'This voucher is past its expiration date.');
+    if (voucher.status === 'held' && String(voucher.classId) !== String(classroom._id)) {
+      throw new HttpError(409, 'This voucher is reserved for another class. Return it to the pool before assigning it here.');
+    }
+    const claimed = await Voucher.findOneAndUpdate(
+      { _id: voucher._id, status: voucher.status, expiresAt: { $gte: todayInPhilippines() } },
+      { $set: { status: 'assigned', classId: classroom._id } },
+      { returnDocument: 'after' },
+    );
+    if (!claimed) throw new HttpError(409, 'This voucher is no longer available.');
+    let created;
+    try {
+      created = await Assignment.create({
+        studentEmail: email,
+        codeType: 'its',
+        examType: classroom.examType,
+        encryptedCode: claimed.encryptedCode,
+        assignedBy: req.user._id,
+        classId: classroom._id,
+      });
+      await Voucher.updateOne({ _id: claimed._id }, { $set: { assignmentId: created._id } });
+    } catch (error) {
+      if (created) await Assignment.deleteOne({ _id: created._id });
+      const restore = voucher.status === 'held'
+        ? { $set: { status: 'held', classId: voucher.classId }, $unset: { assignmentId: 1 } }
+        : { $set: { status: 'available' }, $unset: { classId: 1, assignmentId: 1 } };
+      await Voucher.updateOne({ _id: claimed._id }, restore);
+      if (error.code === 11000) throw new HttpError(409, 'This student already has an exam code in this class.');
+      throw error;
+    }
+    await writeAudit({
+      actor: req.user._id, action: 'assign-voucher', targetType: 'voucher', targetId: claimed._id,
+      reason: `Assigned one exam voucher to ${email} in ${classroom.section}.`,
+    });
+    await notifyUserByEmail(email, {
+      message: 'A certification code is available.',
+      path: `/dashboard?focus=${created._id}`, kind: 'code', dedupeKey: `code:${created._id}`,
+    });
+    res.status(201).json({ message: 'Voucher assigned.' });
   });
 
   app.post('/api/vouchers/import', requireUser, requireRole('admin'), async (req, res) => {

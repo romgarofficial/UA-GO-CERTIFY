@@ -23,9 +23,16 @@ const sessionSchema = new Schema({
 
 const rateLimitSchema = new Schema({
   _id: String,
+  kind: String,
   count: { type: Number, required: true },
   expiresAt: { type: Date, required: true, index: { expires: 0 } },
 });
+
+const signupLimitSchema = new Schema({
+  _id: String,
+  max: { type: Number, required: true },
+  windowMinutes: { type: Number, required: true },
+}, { timestamps: true });
 
 const examSchema = new Schema({
   name: { type: String, required: true },
@@ -172,6 +179,7 @@ const auditLogSchema = new Schema({
 export const User = mongoose.models.User || mongoose.model('User', userSchema);
 export const Session = mongoose.models.Session || mongoose.model('Session', sessionSchema);
 export const RateLimit = mongoose.models.RateLimit || mongoose.model('RateLimit', rateLimitSchema);
+export const SignupLimit = mongoose.models.SignupLimit || mongoose.model('SignupLimit', signupLimitSchema);
 export const Exam = mongoose.models.Exam || mongoose.model('Exam', examSchema);
 export const SchoolYear = mongoose.models.SchoolYear || mongoose.model('SchoolYear', schoolYearSchema);
 export const Classroom = mongoose.models.Classroom || mongoose.model('Classroom', classSchema);

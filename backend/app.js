@@ -485,29 +485,40 @@ function parseCertiportCsv(csv) {
   }
   if (!rows.length) throw new HttpError(400, 'The file has no voucher codes.');
   const header = rows[0].map((cell) => String(cell).trim().toLowerCase());
-  const column = header.findIndex((cell) => CERTIPORT_CODE_HEADERS.has(cell));
-  const start = column >= 0 ? 1 : 0;
-  const index = column >= 0 ? column : 0;
-  const codes = [];
+  const voucherColumn = header.findIndex((cell) => CERTIPORT_CODE_HEADERS.has(cell));
+  const assignedColumn = header.findIndex((cell) => ['assigned to', 'assigned_to', 'assignedto'].includes(cell));
+  if (voucherColumn < 0 || assignedColumn < 0) {
+    throw new HttpError(400, 'The file needs a Voucher column and an Assigned To column.');
+  }
+  const unused = [];
   const seen = new Set();
-  for (let row = start; row < rows.length; row += 1) {
-    const code = String(rows[row][index] || '').trim();
+  let used = 0;
+  for (let row = 1; row < rows.length; row += 1) {
+    const code = String(rows[row][voucherColumn] || '').trim();
     if (!code || code.startsWith('#')) continue;
     if (code.length > 512) throw new HttpError(400, 'Each voucher code must be 1 to 512 characters.');
     const digest = codeDigest(code);
     if (seen.has(digest)) continue;
     seen.add(digest);
-    codes.push({ code, digest });
+    if (String(rows[row][assignedColumn] || '').trim()) {
+      used += 1;
+      continue;
+    }
+    unused.push({ code, digest });
   }
-  if (!codes.length) throw new HttpError(400, 'The file has no voucher codes.');
-  if (codes.length > 2000) throw new HttpError(400, 'Upload at most 2000 vouchers at a time.');
-  return codes;
+  if (!seen.size) throw new HttpError(400, 'The file has no voucher codes.');
+  if (seen.size > 2000) throw new HttpError(400, 'Upload at most 2000 vouchers at a time.');
+  return { unused, used, uploaded: seen.size };
 }
 
-async function compareCertiportCodes(codes) {
-  const used = new Set(codes.map((item) => item.digest));
-  const vouchers = await Voucher.find({ status: 'assigned' }).select('codeHash classId assignmentId encryptedCode').lean();
-  const unusedVouchers = vouchers.filter((item) => !used.has(item.codeHash));
+async function compareCertiportCodes(parsed) {
+  if (!parsed.unused.length) {
+    return { uploaded: parsed.uploaded, used: parsed.used, unused: 0, students: [] };
+  }
+  const vouchers = await Voucher.find({ codeHash: { $in: parsed.unused.map((item) => item.digest) } })
+    .select('codeHash status classId assignmentId encryptedCode').lean();
+  const byHash = new Map(vouchers.map((item) => [item.codeHash, item]));
+  const unusedVouchers = parsed.unused.map((item) => byHash.get(item.digest)).filter((item) => item?.status === 'assigned');
   const assignments = await Assignment.find({
     _id: { $in: unusedVouchers.map((item) => item.assignmentId).filter(Boolean) },
   }).select('studentEmail classId').lean();
@@ -551,8 +562,8 @@ async function compareCertiportCodes(codes) {
   });
   students.sort((a, b) => `${a.className} ${a.studentName || a.studentEmail}`.localeCompare(`${b.className} ${b.studentName || b.studentEmail}`));
   return {
-    uploaded: codes.length,
-    used: vouchers.length - unusedVouchers.length,
+    uploaded: parsed.uploaded,
+    used: parsed.used,
     unused: students.length,
     students,
   };
@@ -2416,7 +2427,7 @@ export function createApp() {
     const result = await compareCertiportCodes(codes);
     await writeAudit({
       actor: req.user._id, action: 'compare-vouchers', targetType: 'voucher', targetId: 'certiport',
-      reason: `Compared ${result.uploaded} used Certiport voucher codes. ${result.unused} codes given here were not on that list.`,
+      reason: `Compared ${result.uploaded} Certiport vouchers. ${result.unused} have a blank Assigned To but are given to a student here.`,
     });
     res.json(result);
   });

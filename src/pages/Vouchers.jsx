@@ -417,21 +417,21 @@ export default function Vouchers() {
         <section className="workspace-card workspace-card--form">
           <h2>Compare with Certiport</h2>
           <form className="workspace-form" onSubmit={compareVouchers}>
-            <p className="form-hint">Upload the Certiport list of codes that were used, including the student and the date. The file is not saved. Codes given here that are missing from that list were not used. Select those rows to return them to the shared pool.</p>
-            <label className="form-label" htmlFor="compare-file">Certiport used CSV</label>
+            <p className="form-hint">Upload the Certiport file as it is. A blank Assigned To means that voucher was never used. If GO CERTIFY already gave that code to a student, the student and class are listed here. Select those rows to return the code to the shared pool.</p>
+            <label className="form-label" htmlFor="compare-file">Certiport voucher CSV</label>
             <input id="compare-file" className="form-control form-input" type="file" accept=".csv,text/csv" required disabled={busy}
               onChange={(event) => setCompareFile(event.target.files?.[0] || null)} />
             <button className="command-button" type="submit" disabled={busy || !compareFile}>{comparing ? 'Comparing...' : 'Compare'}</button>
           </form>
           {compareError && <p className="form-error" role="alert">{compareError}</p>}
           {compareResult && <>
-            <p className="form-hint">{compareResult.uploaded} used codes in the file. {compareResult.used} codes given here were used. {compareResult.unused} given codes were not on the list.</p>
+            <p className="form-hint">{compareResult.uploaded} vouchers in the file. {compareResult.used} have a name in Assigned To. {compareResult.unused} have a blank Assigned To but are given to a student here.</p>
             <DataTable label="Codes not used on Certiport" columns={[
               { key: 'code', label: 'Voucher', render: (item) => <code>{item.code}</code> },
               { key: 'select', label: 'Return', render: (item) => <input type="checkbox" aria-label={`Return ${item.code}`} checked={returnIds.includes(item.id)} disabled={busy} onChange={() => toggleReturn(item.id)} /> },
               { key: 'student', label: 'Student', render: (item) => item.studentName || item.studentEmail || '—' },
               { key: 'class', label: 'Class', render: (item) => item.className || '—' },
-            ]} rows={compareResult.students} rowKey={(item) => item.id} emptyMessage="Every code given here is on the Certiport used list." />
+            ]} rows={compareResult.students} rowKey={(item) => item.id} emptyMessage="No given code has a blank Assigned To on Certiport." />
             {compareResult.students.length > 0 && <form className="workspace-form" onSubmit={returnVouchers}>
               <p className="form-hint">Returning a code removes it from that student and puts it back in the shared pool. Another class can reserve it.</p>
               <button type="button" className="text-button" disabled={busy} onClick={() => setReturnIds(returnIds.length === compareResult.students.length ? [] : compareResult.students.map((item) => item.id))}>

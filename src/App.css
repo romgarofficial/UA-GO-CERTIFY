@@ -1775,9 +1775,21 @@ select:focus-visible {
 }
 
 .limit-card {
+  display: flex;
   height: 100%;
+  flex-direction: column;
   margin: 0;
   padding: 16px 16px 8px;
+}
+
+.limit-card .workspace-form {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.limit-card .workspace-form > .command-button {
+  margin-top: auto;
 }
 
 .limit-card h2 {

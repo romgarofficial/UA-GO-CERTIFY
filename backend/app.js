@@ -1,5 +1,6 @@
 import express from 'express';
 import cookieParser from 'cookie-parser';
+import { parse } from 'csv-parse/sync';
 import helmet from 'helmet';
 import { writeAudit } from './audit.js';
 import { ConfigError, getConfig } from './config.js';
@@ -465,6 +466,96 @@ function parseVoucherCsv(csv) {
   }
   if (codes.length > 2000) throw new HttpError(400, 'Upload at most 2000 vouchers at a time.');
   return { codes, rejected };
+}
+
+const CERTIPORT_CODE_HEADERS = new Set([
+  'code', 'voucher', 'voucher code', 'voucher_code', 'voucher number', 'voucher_number',
+  'exam code', 'exam_code', 'access code', 'access_code',
+]);
+
+function parseCertiportCsv(csv) {
+  if (typeof csv !== 'string' || Buffer.byteLength(csv) > 1024 * 1024) {
+    throw new HttpError(400, 'Upload a voucher CSV of 1 MB or less.');
+  }
+  let rows;
+  try {
+    rows = parse(csv, { bom: true, skip_empty_lines: true, trim: true, relax_column_count: true });
+  } catch {
+    throw new HttpError(400, 'The file could not be read as a CSV.');
+  }
+  if (!rows.length) throw new HttpError(400, 'The file has no voucher codes.');
+  const header = rows[0].map((cell) => String(cell).trim().toLowerCase());
+  const column = header.findIndex((cell) => CERTIPORT_CODE_HEADERS.has(cell));
+  const start = column >= 0 ? 1 : 0;
+  const index = column >= 0 ? column : 0;
+  const codes = [];
+  const seen = new Set();
+  for (let row = start; row < rows.length; row += 1) {
+    const code = String(rows[row][index] || '').trim();
+    if (!code || code.startsWith('#')) continue;
+    if (code.length > 512) throw new HttpError(400, 'Each voucher code must be 1 to 512 characters.');
+    const digest = codeDigest(code);
+    if (seen.has(digest)) continue;
+    seen.add(digest);
+    codes.push({ code, digest });
+  }
+  if (!codes.length) throw new HttpError(400, 'The file has no voucher codes.');
+  if (codes.length > 2000) throw new HttpError(400, 'Upload at most 2000 vouchers at a time.');
+  return codes;
+}
+
+async function compareCertiportCodes(codes) {
+  const used = new Set(codes.map((item) => item.digest));
+  const vouchers = await Voucher.find({ status: 'assigned' }).select('codeHash classId assignmentId encryptedCode').lean();
+  const unusedVouchers = vouchers.filter((item) => !used.has(item.codeHash));
+  const assignments = await Assignment.find({
+    _id: { $in: unusedVouchers.map((item) => item.assignmentId).filter(Boolean) },
+  }).select('studentEmail classId').lean();
+  const assignmentById = new Map(assignments.map((item) => [String(item._id), item]));
+  const classes = await Classroom.find({
+    _id: { $in: [...unusedVouchers.map((item) => item.classId), ...assignments.map((item) => item.classId)].filter(Boolean) },
+  }).select('section year').lean();
+  const years = await yearNames(classes.map((item) => item.year));
+  const classNames = new Map(classes.map((item) => [String(item._id), `${years.get(item.year) || item.year} - ${item.section}`]));
+  const users = await User.find({ email: { $in: [...new Set(assignments.map((item) => item.studentEmail))] } })
+    .select('email encryptedFirstName encryptedLastName').lean();
+  const names = new Map(users.map((user) => {
+    let first = '';
+    let last = '';
+    try {
+      first = user.encryptedFirstName ? decryptCode(user.encryptedFirstName) : '';
+      last = user.encryptedLastName ? decryptCode(user.encryptedLastName) : '';
+    } catch {
+      first = '';
+      last = '';
+    }
+    return [user.email, shownName(`${first} ${last}`.trim())];
+  }));
+  const students = unusedVouchers.map((voucher) => {
+    let code = '';
+    try {
+      code = voucher.encryptedCode ? decryptCode(voucher.encryptedCode) : '';
+    } catch {
+      code = '';
+    }
+    const assignment = voucher.assignmentId ? assignmentById.get(String(voucher.assignmentId)) : null;
+    const email = assignment?.studentEmail || '';
+    const classId = assignment?.classId || voucher.classId;
+    return {
+      id: voucher._id,
+      code: code || 'Unavailable',
+      studentName: email ? (names.get(email) || '') : '',
+      studentEmail: email,
+      className: classId ? (classNames.get(String(classId)) || 'Class unavailable') : '',
+    };
+  });
+  students.sort((a, b) => `${a.className} ${a.studentName || a.studentEmail}`.localeCompare(`${b.className} ${b.studentName || b.studentEmail}`));
+  return {
+    uploaded: codes.length,
+    used: vouchers.length - unusedVouchers.length,
+    unused: students.length,
+    students,
+  };
 }
 
 async function releaseVoucher(classId, encryptedCode, status = 'held') {
@@ -2318,6 +2409,70 @@ export function createApp() {
 
   app.get('/api/vouchers/template', requireUser, requireRole('admin'), (req, res) => {
     res.type('text/csv').attachment('go-certify-voucher-template.csv').send(VOUCHER_TEMPLATE);
+  });
+
+  app.post('/api/vouchers/compare', requireUser, requireRole('admin'), async (req, res) => {
+    const codes = parseCertiportCsv(req.body?.csv);
+    const result = await compareCertiportCodes(codes);
+    await writeAudit({
+      actor: req.user._id, action: 'compare-vouchers', targetType: 'voucher', targetId: 'certiport',
+      reason: `Compared ${result.uploaded} used Certiport voucher codes. ${result.unused} codes given here were not on that list.`,
+    });
+    res.json(result);
+  });
+
+  app.post('/api/vouchers/return', requireUser, requireRole('admin'), async (req, res) => {
+    const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.map(String))] : [];
+    if (!ids.length || ids.length > 500 || ids.some((id) => !isId(id)) || Object.keys(req.body || {}).some((key) => !['ids', 'password'].includes(key))) {
+      throw new HttpError(400, 'Choose the unused vouchers to return.');
+    }
+    await confirmActorPassword(req.user, req.body?.password, 'Set a password in profile settings before returning vouchers to the pool.');
+    const vouchers = await Voucher.find({ _id: { $in: ids }, status: 'assigned' });
+    if (!vouchers.length) throw new HttpError(409, 'Those vouchers are no longer given to a student.');
+    const returnedEmails = [];
+    let returned = 0;
+    for (const voucher of vouchers) {
+      const assignment = voucher.assignmentId
+        ? await Assignment.findOne({ _id: voucher.assignmentId, codeStatus: { $ne: 'revoked' } })
+        : null;
+      if (assignment) {
+        const event = {
+          action: 'revoked',
+          reason: 'Returned to the voucher pool after Certiport showed the code was not used.',
+          actor: req.user._id,
+          at: new Date(),
+          ...(assignment.result ? {
+            previousResult: assignment.result,
+            previousReviewStatus: assignment.reviewStatus || 'submitted',
+            ...(assignment.attemptDate ? { previousAttemptDate: assignment.attemptDate } : {}),
+          } : {}),
+        };
+        const updated = await Assignment.findOneAndUpdate(
+          { _id: assignment._id, codeStatus: { $ne: 'revoked' } },
+          { $set: { codeStatus: 'revoked' }, $inc: { resultRevision: 1 }, $push: { codeHistory: event } },
+          { returnDocument: 'after' },
+        );
+        if (!updated) continue;
+        returnedEmails.push(assignment.studentEmail);
+      }
+      const freed = await Voucher.updateOne(
+        { _id: voucher._id, status: 'assigned' },
+        { $set: { status: 'available' }, $unset: { classId: 1, assignmentId: 1 } },
+      );
+      if (freed.modifiedCount) returned += 1;
+    }
+    if (!returned) throw new HttpError(409, 'Those vouchers changed. Compare the list again.');
+    for (const email of [...new Set(returnedEmails)]) {
+      await notifyUserByEmail(email, {
+        message: 'Your exam code was returned because it was not used. Ask your teacher if you still need one.',
+        path: '/dashboard', kind: 'code', dedupeKey: `voucher-return:${email}:${Date.now()}`,
+      });
+    }
+    await writeAudit({
+      actor: req.user._id, action: 'return-vouchers', targetType: 'voucher', targetId: 'certiport',
+      reason: `Returned ${returned} unused exam vouchers to the shared pool after a Certiport comparison.`,
+    });
+    res.json({ returned });
   });
 
   app.get('/api/vouchers', requireUser, requireRole('admin'), async (req, res) => {

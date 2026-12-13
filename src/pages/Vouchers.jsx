@@ -29,6 +29,14 @@ export default function Vouchers() {
   const [busy, setBusy] = useState(false);
   const [voucherFile, setVoucherFile] = useState(null);
   const [voucherExpires, setVoucherExpires] = useState('');
+  const [compareFile, setCompareFile] = useState(null);
+  const [compareResult, setCompareResult] = useState(null);
+  const [compareError, setCompareError] = useState('');
+  const [comparing, setComparing] = useState(false);
+  const [returnIds, setReturnIds] = useState([]);
+  const [returnPassword, setReturnPassword] = useState('');
+  const [returnError, setReturnError] = useState('');
+  const [returning, setReturning] = useState(false);
   const [viewSet, setViewSet] = useState(null);
   const [viewVouchers, setViewVouchers] = useState([]);
   const [viewLoading, setViewLoading] = useState(false);
@@ -122,6 +130,63 @@ export default function Vouchers() {
       setError(text);
       await notifyError(text, 'Vouchers not uploaded');
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const compareVouchers = async (event) => {
+    event.preventDefault();
+    if (!compareFile) return;
+    setBusy(true);
+    setComparing(true);
+    setCompareError('');
+    try {
+      const csv = await compareFile.text();
+      const result = await api('/vouchers/compare', { method: 'POST', body: { csv } });
+      setCompareResult(result);
+      setReturnIds([]);
+      setReturnPassword('');
+      setReturnError('');
+      setCompareFile(null);
+      event.target.reset();
+    } catch (requestError) {
+      const text = requestError.message || 'Unable to compare that file.';
+      setCompareError(text);
+      await notifyError(text, 'Vouchers not compared');
+    } finally {
+      setComparing(false);
+      setBusy(false);
+    }
+  };
+
+  const toggleReturn = (id) => {
+    setReturnIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+  };
+
+  const returnVouchers = async (event) => {
+    event.preventDefault();
+    if (!returnIds.length) return;
+    setBusy(true);
+    setReturning(true);
+    setReturnError('');
+    try {
+      const result = await api('/vouchers/return', { method: 'POST', body: { ids: returnIds, password: returnPassword } });
+      const returned = new Set(returnIds);
+      setCompareResult((current) => current && ({
+        ...current,
+        unused: Math.max(0, current.unused - result.returned),
+        students: current.students.filter((item) => !returned.has(item.id)),
+      }));
+      setReturnIds([]);
+      setReturnPassword('');
+      await loadSets();
+      await notifySuccess('Vouchers returned', `${result.returned} unused ${result.returned === 1 ? 'code is' : 'codes are'} back in the shared pool.`);
+    } catch (requestError) {
+      const text = requestError.message || 'Unable to return those vouchers.';
+      setReturnError(text);
+      await notifyError(text, 'Vouchers not returned');
+    } finally {
+      setReturning(false);
       setBusy(false);
     }
   };
@@ -348,6 +413,37 @@ export default function Vouchers() {
               onChange={(event) => setVoucherExpires(event.target.value)} />
             <button className="command-button" type="submit" disabled={busy || !voucherFile || !voucherExpires}>{busy ? 'Uploading...' : 'Upload set'}</button>
           </form>
+        </section>
+        <section className="workspace-card workspace-card--form">
+          <h2>Compare with Certiport</h2>
+          <form className="workspace-form" onSubmit={compareVouchers}>
+            <p className="form-hint">Upload the Certiport list of codes that were used, including the student and the date. The file is not saved. Codes given here that are missing from that list were not used. Select those rows to return them to the shared pool.</p>
+            <label className="form-label" htmlFor="compare-file">Certiport used CSV</label>
+            <input id="compare-file" className="form-control form-input" type="file" accept=".csv,text/csv" required disabled={busy}
+              onChange={(event) => setCompareFile(event.target.files?.[0] || null)} />
+            <button className="command-button" type="submit" disabled={busy || !compareFile}>{comparing ? 'Comparing...' : 'Compare'}</button>
+          </form>
+          {compareError && <p className="form-error" role="alert">{compareError}</p>}
+          {compareResult && <>
+            <p className="form-hint">{compareResult.uploaded} used codes in the file. {compareResult.used} codes given here were used. {compareResult.unused} given codes were not on the list.</p>
+            <DataTable label="Codes not used on Certiport" columns={[
+              { key: 'code', label: 'Voucher', render: (item) => <code>{item.code}</code> },
+              { key: 'select', label: 'Return', render: (item) => <input type="checkbox" aria-label={`Return ${item.code}`} checked={returnIds.includes(item.id)} disabled={busy} onChange={() => toggleReturn(item.id)} /> },
+              { key: 'student', label: 'Student', render: (item) => item.studentName || item.studentEmail || '—' },
+              { key: 'class', label: 'Class', render: (item) => item.className || '—' },
+            ]} rows={compareResult.students} rowKey={(item) => item.id} emptyMessage="Every code given here is on the Certiport used list." />
+            {compareResult.students.length > 0 && <form className="workspace-form" onSubmit={returnVouchers}>
+              <p className="form-hint">Returning a code removes it from that student and puts it back in the shared pool. Another class can reserve it.</p>
+              <button type="button" className="text-button" disabled={busy} onClick={() => setReturnIds(returnIds.length === compareResult.students.length ? [] : compareResult.students.map((item) => item.id))}>
+                {returnIds.length === compareResult.students.length ? 'Clear selection' : 'Select all'}
+              </button>
+              <label className="form-label" htmlFor="return-voucher-password">Your password</label>
+              <input id="return-voucher-password" className="form-control form-input" type="password" required autoComplete="current-password" maxLength={128}
+                value={returnPassword} disabled={busy} onChange={(event) => setReturnPassword(event.target.value)} />
+              {returnError && <p className="form-error" role="alert">{returnError}</p>}
+              <button className="command-button" type="submit" disabled={busy || !returnIds.length}>{returning ? 'Returning...' : `Return ${returnIds.length} to the pool`}</button>
+            </form>}
+          </>}
         </section>
         <section className="workspace-card table-panel">
           <h2>Voucher sets</h2>
